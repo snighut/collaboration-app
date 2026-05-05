@@ -1,7 +1,15 @@
-import React from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Line, Arrow, Circle, Group, Path, Text, Rect, Label, Tag } from 'react-konva';
 import { Connection, CanvasObject } from '../types';
 import { ConnectionType, getConnectionTypeDefinition, getDefaultStyleForType } from '../lib/connectionTypes';
+
+interface FlowAnimationConfig {
+  mode: 'off' | 'sequential' | 'async';
+  runId: number;
+  speed?: number;
+  dotColor?: string;
+  dotRadius?: number;
+}
 
 interface ConnectionRendererProps {
   connections: Connection[];
@@ -14,6 +22,12 @@ interface ConnectionRendererProps {
   } | null;
   activeConnectionIndex?: number | null;
   onConnectionClick?: (index: number) => void;
+  flowAnimation?: FlowAnimationConfig;
+}
+
+interface Point {
+  x: number;
+  y: number;
 }
 
 /**
@@ -348,14 +362,48 @@ const getSmoothCurvedPath = (x1: number, y1: number, x2: number, y2: number): st
   }
 };
 
-const getSmoothCurvedPathWithAnchors = (
+const pointsToPath = (points: Point[]): string => {
+  if (points.length === 0) return '';
+  if (points.length === 1) return `M ${points[0].x} ${points[0].y}`;
+  return points
+    .map((point, index) => `${index === 0 ? 'M' : 'L'} ${point.x} ${point.y}`)
+    .join(' ');
+};
+
+const sampleCubicBezier = (
+  start: Point,
+  control1: Point,
+  control2: Point,
+  end: Point,
+  samples: number = 24
+): Point[] => {
+  const points: Point[] = [];
+  for (let i = 0; i <= samples; i += 1) {
+    const t = i / samples;
+    const inv = 1 - t;
+    const x =
+      inv * inv * inv * start.x +
+      3 * inv * inv * t * control1.x +
+      3 * inv * t * t * control2.x +
+      t * t * t * end.x;
+    const y =
+      inv * inv * inv * start.y +
+      3 * inv * inv * t * control1.y +
+      3 * inv * t * t * control2.y +
+      t * t * t * end.y;
+    points.push({ x, y });
+  }
+  return points;
+};
+
+const getCurvedRoutePointsWithAnchors = (
   x1: number,
   y1: number,
   x2: number,
   y2: number,
   fromPoint: string,
   toPoint: string
-): string => {
+): Point[] => {
   const fromDir = getAnchorDirection(fromPoint);
   const toDir = getAnchorDirection(toPoint);
 
@@ -366,17 +414,213 @@ const getSmoothCurvedPathWithAnchors = (
   const lead = Math.min(Math.max(distance * 0.2, 18), 48);
   const control = Math.min(Math.max(distance * 0.35, 32), 140);
 
-  const fromLeadX = x1 + fromDir.x * lead;
-  const fromLeadY = y1 + fromDir.y * lead;
-  const toLeadX = x2 + toDir.x * lead;
-  const toLeadY = y2 + toDir.y * lead;
+  const start: Point = { x: x1, y: y1 };
+  const fromLead: Point = { x: x1 + fromDir.x * lead, y: y1 + fromDir.y * lead };
+  const toLead: Point = { x: x2 + toDir.x * lead, y: y2 + toDir.y * lead };
+  const control1: Point = { x: fromLead.x + fromDir.x * control, y: fromLead.y + fromDir.y * control };
+  const control2: Point = { x: toLead.x + toDir.x * control, y: toLead.y + toDir.y * control };
+  const end: Point = { x: x2, y: y2 };
 
-  const c1x = fromLeadX + fromDir.x * control;
-  const c1y = fromLeadY + fromDir.y * control;
-  const c2x = toLeadX + toDir.x * control;
-  const c2y = toLeadY + toDir.y * control;
+  const bezierPoints = sampleCubicBezier(fromLead, control1, control2, toLead, 26);
 
-  return `M ${x1} ${y1} L ${fromLeadX} ${fromLeadY} C ${c1x} ${c1y}, ${c2x} ${c2y}, ${toLeadX} ${toLeadY} L ${x2} ${y2}`;
+  return [start, fromLead, ...bezierPoints.slice(1, -1), toLead, end];
+};
+
+const getSteppedRoutePoints = (x1: number, y1: number, x2: number, y2: number): Point[] => {
+  const midX = (x1 + x2) / 2;
+  return [
+    { x: x1, y: y1 },
+    { x: midX, y: y1 },
+    { x: midX, y: y2 },
+    { x: x2, y: y2 },
+  ];
+};
+
+const getOrthogonalRoutePoints = (
+  x1: number,
+  y1: number,
+  x2: number,
+  y2: number,
+  fromPoint: string,
+  toPoint: string
+): Point[] => {
+  const dx = x2 - x1;
+  const dy = y2 - y1;
+
+  const minSegment = 30;
+
+  const isFromHorizontal = fromPoint === 'left' || fromPoint === 'right';
+  const isToHorizontal = toPoint === 'left' || toPoint === 'right';
+
+  const areFacingEachOther = () => {
+    if (fromPoint === 'right' && toPoint === 'left' && dx > 0) return true;
+    if (fromPoint === 'left' && toPoint === 'right' && dx < 0) return true;
+    if (fromPoint === 'bottom' && toPoint === 'top' && dy > 0) return true;
+    if (fromPoint === 'top' && toPoint === 'bottom' && dy < 0) return true;
+    return false;
+  };
+
+  if (isFromHorizontal && isToHorizontal) {
+    const fromGoingRight = fromPoint === 'right';
+    const toGoingRight = toPoint === 'right';
+
+    if (fromGoingRight === toGoingRight || areFacingEachOther()) {
+      const midX = x1 + dx / 2;
+      return [
+        { x: x1, y: y1 },
+        { x: midX, y: y1 },
+        { x: midX, y: y2 },
+        { x: x2, y: y2 },
+      ];
+    }
+
+    const offset = Math.max(minSegment, Math.abs(dy) / 2 + 20);
+    const shouldGoAbove = dy <= 0;
+    const routeY = shouldGoAbove ? Math.min(y1, y2) - offset : Math.max(y1, y2) + offset;
+
+    const exitX = x1 + (fromGoingRight ? minSegment : -minSegment);
+    const entryX = x2 + (toGoingRight ? minSegment : -minSegment);
+
+    return [
+      { x: x1, y: y1 },
+      { x: exitX, y: y1 },
+      { x: exitX, y: routeY },
+      { x: entryX, y: routeY },
+      { x: entryX, y: y2 },
+      { x: x2, y: y2 },
+    ];
+  }
+
+  if (!isFromHorizontal && !isToHorizontal) {
+    const fromGoingDown = fromPoint === 'bottom';
+    const toGoingDown = toPoint === 'bottom';
+
+    if (fromGoingDown === toGoingDown || areFacingEachOther()) {
+      const midY = y1 + dy / 2;
+      return [
+        { x: x1, y: y1 },
+        { x: x1, y: midY },
+        { x: x2, y: midY },
+        { x: x2, y: y2 },
+      ];
+    }
+
+    const offset = Math.max(minSegment, Math.abs(dx) / 2 + 20);
+    const shouldGoLeft = dx <= 0;
+    const routeX = shouldGoLeft ? Math.min(x1, x2) - offset : Math.max(x1, x2) + offset;
+
+    const exitY = y1 + (fromGoingDown ? minSegment : -minSegment);
+    const entryY = y2 + (toGoingDown ? minSegment : -minSegment);
+
+    return [
+      { x: x1, y: y1 },
+      { x: x1, y: exitY },
+      { x: routeX, y: exitY },
+      { x: routeX, y: entryY },
+      { x: x2, y: entryY },
+      { x: x2, y: y2 },
+    ];
+  }
+
+  if (isFromHorizontal && !isToHorizontal) {
+    const fromGoingRight = fromPoint === 'right';
+    const canUseSimpleL = (fromGoingRight && dx > minSegment) || (!fromGoingRight && dx < -minSegment);
+
+    if (canUseSimpleL) {
+      return [
+        { x: x1, y: y1 },
+        { x: x2, y: y1 },
+        { x: x2, y: y2 },
+      ];
+    }
+
+    const extendX = x1 + (fromGoingRight ? minSegment : -minSegment);
+    return [
+      { x: x1, y: y1 },
+      { x: extendX, y: y1 },
+      { x: extendX, y: y2 },
+      { x: x2, y: y2 },
+    ];
+  }
+
+  if (!isFromHorizontal && isToHorizontal) {
+    const fromGoingDown = fromPoint === 'bottom';
+    const canUseSimpleL = (fromGoingDown && dy > minSegment) || (!fromGoingDown && dy < -minSegment);
+
+    if (canUseSimpleL) {
+      return [
+        { x: x1, y: y1 },
+        { x: x1, y: y2 },
+        { x: x2, y: y2 },
+      ];
+    }
+
+    const extendY = y1 + (fromGoingDown ? minSegment : -minSegment);
+    return [
+      { x: x1, y: y1 },
+      { x: x1, y: extendY },
+      { x: x2, y: extendY },
+      { x: x2, y: y2 },
+    ];
+  }
+
+  const midX = x1 + dx / 2;
+  return [
+    { x: x1, y: y1 },
+    { x: midX, y: y1 },
+    { x: midX, y: y2 },
+    { x: x2, y: y2 },
+  ];
+};
+
+const getPointAlongPolyline = (points: Point[], progress: number): Point | null => {
+  if (points.length < 2) return null;
+  if (progress <= 0) return points[0];
+  if (progress >= 1) return points[points.length - 1];
+
+  const lengths: number[] = [];
+  let totalLength = 0;
+
+  for (let i = 1; i < points.length; i += 1) {
+    const dx = points[i].x - points[i - 1].x;
+    const dy = points[i].y - points[i - 1].y;
+    const segmentLength = Math.sqrt(dx * dx + dy * dy);
+    lengths.push(segmentLength);
+    totalLength += segmentLength;
+  }
+
+  if (totalLength === 0) return points[0];
+
+  const targetLength = totalLength * progress;
+  let traversed = 0;
+
+  for (let i = 0; i < lengths.length; i += 1) {
+    const segmentLength = lengths[i];
+    if (traversed + segmentLength >= targetLength) {
+      const localT = (targetLength - traversed) / segmentLength;
+      const start = points[i];
+      const end = points[i + 1];
+      return {
+        x: start.x + (end.x - start.x) * localT,
+        y: start.y + (end.y - start.y) * localT,
+      };
+    }
+    traversed += segmentLength;
+  }
+
+  return points[points.length - 1];
+};
+
+const getSmoothCurvedPathWithAnchors = (
+  x1: number,
+  y1: number,
+  x2: number,
+  y2: number,
+  fromPoint: string,
+  toPoint: string
+): string => {
+  const points = getCurvedRoutePointsWithAnchors(x1, y1, x2, y2, fromPoint, toPoint);
+  return pointsToPath(points);
 };
 
 /**
@@ -390,8 +634,7 @@ const getCurvedPath = (x1: number, y1: number, x2: number, y2: number): string =
  * Generate stepped path points (for message queues)
  */
 const getSteppedPath = (x1: number, y1: number, x2: number, y2: number): string => {
-  const midX = (x1 + x2) / 2;
-  return `M ${x1} ${y1} L ${midX} ${y1} L ${midX} ${y2} L ${x2} ${y2}`;
+  return pointsToPath(getSteppedRoutePoints(x1, y1, x2, y2));
 };
 
 /**
@@ -406,130 +649,46 @@ const getOrthogonalPath = (
   fromPoint: string,
   toPoint: string
 ): string => {
-  const dx = x2 - x1;
-  const dy = y2 - y1;
-  const absDx = Math.abs(dx);
-  const absDy = Math.abs(dy);
-  
-  // Minimum segment length for clarity
-  const minSegment = 30;
-  
-  // Determine routing based on anchor points
-  const isFromHorizontal = fromPoint === 'left' || fromPoint === 'right';
-  const isToHorizontal = toPoint === 'left' || toPoint === 'right';
-  
-  // Helper to check if anchors are facing each other (optimal routing)
-  const areFacingEachOther = () => {
-    if (fromPoint === 'right' && toPoint === 'left' && dx > 0) return true;
-    if (fromPoint === 'left' && toPoint === 'right' && dx < 0) return true;
-    if (fromPoint === 'bottom' && toPoint === 'top' && dy > 0) return true;
-    if (fromPoint === 'top' && toPoint === 'bottom' && dy < 0) return true;
-    return false;
-  };
-  
-  // Case 1: Both anchors are horizontal (left/right)
-  if (isFromHorizontal && isToHorizontal) {
-    // Check if they're facing away from each other (optimal simple routing)
-    const fromGoingRight = fromPoint === 'right';
-    const toGoingRight = toPoint === 'right';
-    
-    if (fromGoingRight === toGoingRight) {
-      // Same direction - use simple 3-segment path
-      const midX = x1 + dx / 2;
-      return `M ${x1} ${y1} L ${midX} ${y1} L ${midX} ${y2} L ${x2} ${y2}`;
-    } else if (areFacingEachOther()) {
-      // Facing each other optimally - direct path with one turn
-      const midX = x1 + dx / 2;
-      return `M ${x1} ${y1} L ${midX} ${y1} L ${midX} ${y2} L ${x2} ${y2}`;
-    } else {
-      // Facing towards each other but overlapping - need to go around
-      const offset = Math.max(minSegment, Math.abs(dy) / 2 + 20);
-      const shouldGoAbove = dy > 0 ? false : true; // Go above if target is above, below if target is below
-      const routeY = shouldGoAbove ? Math.min(y1, y2) - offset : Math.max(y1, y2) + offset;
-      
-      const exitX = x1 + (fromGoingRight ? minSegment : -minSegment);
-      const entryX = x2 + (toGoingRight ? minSegment : -minSegment);
-      
-      return `M ${x1} ${y1} L ${exitX} ${y1} L ${exitX} ${routeY} L ${entryX} ${routeY} L ${entryX} ${y2} L ${x2} ${y2}`;
-    }
-  }
-  
-  // Case 2: Both anchors are vertical (top/bottom)
-  if (!isFromHorizontal && !isToHorizontal) {
-    const fromGoingDown = fromPoint === 'bottom';
-    const toGoingDown = toPoint === 'bottom';
-    
-    if (fromGoingDown === toGoingDown) {
-      // Same direction - use simple 3-segment path
-      const midY = y1 + dy / 2;
-      return `M ${x1} ${y1} L ${x1} ${midY} L ${x2} ${midY} L ${x2} ${y2}`;
-    } else if (areFacingEachOther()) {
-      // Facing each other optimally - direct path with one turn
-      const midY = y1 + dy / 2;
-      return `M ${x1} ${y1} L ${x1} ${midY} L ${x2} ${midY} L ${x2} ${y2}`;
-    } else {
-      // Facing towards each other but overlapping - need to go around
-      const offset = Math.max(minSegment, Math.abs(dx) / 2 + 20);
-      const shouldGoLeft = dx > 0 ? false : true;
-      const routeX = shouldGoLeft ? Math.min(x1, x2) - offset : Math.max(x1, x2) + offset;
-      
-      const exitY = y1 + (fromGoingDown ? minSegment : -minSegment);
-      const entryY = y2 + (toGoingDown ? minSegment : -minSegment);
-      
-      return `M ${x1} ${y1} L ${x1} ${exitY} L ${routeX} ${exitY} L ${routeX} ${entryY} L ${x2} ${entryY} L ${x2} ${y2}`;
-    }
-  }
-  
-  // Case 3: One horizontal, one vertical (most common case)
-  if (isFromHorizontal && !isToHorizontal) {
-    // From horizontal (left/right), to vertical (top/bottom)
-    const fromGoingRight = fromPoint === 'right';
-    const toGoingDown = toPoint === 'bottom';
-    
-    // Check if we can use simple L-shape
-    const canUseSimpleL = 
-      (fromGoingRight && dx > minSegment) || 
-      (!fromGoingRight && dx < -minSegment);
-    
-    if (canUseSimpleL) {
-      // Simple L-shape
-      return `M ${x1} ${y1} L ${x2} ${y1} L ${x2} ${y2}`;
-    } else {
-      // Need to extend and route around
-      const extendX = x1 + (fromGoingRight ? minSegment : -minSegment);
-      return `M ${x1} ${y1} L ${extendX} ${y1} L ${extendX} ${y2} L ${x2} ${y2}`;
-    }
-  }
-  
-  if (!isFromHorizontal && isToHorizontal) {
-    // From vertical (top/bottom), to horizontal (left/right)
-    const fromGoingDown = fromPoint === 'bottom';
-    const toGoingRight = toPoint === 'right';
-    
-    // Check if we can use simple L-shape
-    const canUseSimpleL = 
-      (fromGoingDown && dy > minSegment) || 
-      (!fromGoingDown && dy < -minSegment);
-    
-    if (canUseSimpleL) {
-      // Simple L-shape
-      return `M ${x1} ${y1} L ${x1} ${y2} L ${x2} ${y2}`;
-    } else {
-      // Need to extend and route around
-      const extendY = y1 + (fromGoingDown ? minSegment : -minSegment);
-      return `M ${x1} ${y1} L ${x1} ${extendY} L ${x2} ${extendY} L ${x2} ${y2}`;
-    }
-  }
-  
-  // Fallback to simple 3-segment path
-  const midX = x1 + dx / 2;
-  return `M ${x1} ${y1} L ${midX} ${y1} L ${midX} ${y2} L ${x2} ${y2}`;
+  return pointsToPath(getOrthogonalRoutePoints(x1, y1, x2, y2, fromPoint, toPoint));
 };
 
 /**
  * Main ConnectionRenderer component - renders styled connections between canvas objects
  */
-const ConnectionRenderer: React.FC<ConnectionRendererProps> = ({ connections, objects, groupDragState, activeConnectionIndex, onConnectionClick }) => {
+const ConnectionRenderer: React.FC<ConnectionRendererProps> = ({
+  connections,
+  objects,
+  groupDragState,
+  activeConnectionIndex,
+  onConnectionClick,
+  flowAnimation,
+}) => {
+  const [animationClock, setAnimationClock] = useState(0);
+  const animationStartRef = useRef<number>(null);
+
+  useEffect(() => {
+    if (!flowAnimation || flowAnimation.mode === 'off') {
+      animationStartRef.current = null;
+      setAnimationClock(0);
+      return;
+    }
+
+    const startTime = performance.now();
+    animationStartRef.current = startTime;
+    setAnimationClock(startTime);
+
+    let rafId = 0;
+    const tick = (time: number) => {
+      setAnimationClock(time);
+      rafId = requestAnimationFrame(tick);
+    };
+
+    rafId = requestAnimationFrame(tick);
+
+    return () => {
+      cancelAnimationFrame(rafId);
+    };
+  }, [flowAnimation?.mode, flowAnimation?.runId, flowAnimation?.speed]);
   
   const renderConnectionComponent = (conn: Connection, index: number) => {
     // All the logic from the original .map() callback
@@ -623,6 +782,63 @@ const ConnectionRenderer: React.FC<ConnectionRendererProps> = ({ connections, ob
         };
 
         const pathData = getPathData();
+
+        const renderFlowDot = () => {
+          if (!flowAnimation || flowAnimation.mode === 'off') return null;
+          if (connections.length === 0 || animationStartRef.current === null) return null;
+
+          const speed = Math.max(flowAnimation.speed || 1, 0.25);
+          const baseSegmentDuration = 1700 / speed;
+          const elapsed = Math.max(0, animationClock - animationStartRef.current);
+
+          let progress: number | null = null;
+
+          if (flowAnimation.mode === 'sequential') {
+            const activeIndex = Math.floor(elapsed / baseSegmentDuration) % connections.length;
+            if (activeIndex !== index) {
+              return null;
+            }
+            progress = (elapsed % baseSegmentDuration) / baseSegmentDuration;
+          } else {
+            const asyncCycleDuration = baseSegmentDuration * 1.1;
+            const staggerMs = 220;
+            progress = ((elapsed + index * staggerMs) % asyncCycleDuration) / asyncCycleDuration;
+          }
+
+          const routePoints =
+            effectiveLinePattern === 'curved'
+              ? getCurvedRoutePointsWithAnchors(
+                  fromPos.x,
+                  fromPos.y,
+                  toPos.x,
+                  toPos.y,
+                  resolvedAnchors.fromPoint,
+                  resolvedAnchors.toPoint
+                )
+              : effectiveLinePattern === 'stepped'
+                ? getSteppedRoutePoints(fromPos.x, fromPos.y, toPos.x, toPos.y)
+                : getOrthogonalRoutePoints(
+                    fromPos.x,
+                    fromPos.y,
+                    toPos.x,
+                    toPos.y,
+                    resolvedAnchors.fromPoint,
+                    resolvedAnchors.toPoint
+                  );
+
+          const point = getPointAlongPolyline(routePoints, progress);
+          if (!point) return null;
+
+          const radius = flowAnimation.dotRadius || 7;
+          const color = flowAnimation.dotColor || '#0EA5E9';
+
+          return (
+            <Group>
+              <Circle x={point.x} y={point.y} radius={radius + 3} fill={color} opacity={0.2} />
+              <Circle x={point.x} y={point.y} radius={radius} fill={color} opacity={0.95} />
+            </Group>
+          );
+        };
 
         // Render based on arrow type and line pattern
         const renderConnection = () => {
@@ -1016,6 +1232,7 @@ const ConnectionRenderer: React.FC<ConnectionRendererProps> = ({ connections, ob
               hitStrokeWidth={20}
             />
             {renderConnection()}
+            {renderFlowDot()}
             {/* Render connection label at midpoint with background */}
             {conn.name && (
               <Label

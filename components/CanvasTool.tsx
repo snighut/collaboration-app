@@ -78,6 +78,9 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, refres
   const [isDraggingObject, setIsDraggingObject] = useState(false);
   const [designGroupsExpanded, setDesignGroupsExpanded] = useState(false);
   const [mobilePanelExpanded, setMobilePanelExpanded] = useState(true);
+  const [flowAnimationMode, setFlowAnimationMode] = useState<'off' | 'sequential' | 'async'>('off');
+  const [flowAnimationRunId, setFlowAnimationRunId] = useState(0);
+  const [flowAnimationSpeed, setFlowAnimationSpeed] = useState(1);
   
   // Track group drag state for real-time visual updates
   const [groupDragState, setGroupDragState] = useState<{
@@ -111,6 +114,21 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, refres
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [activeName, activeGroupId, activeConnectionIndex]);
+
+  useEffect(() => {
+    if (canvasState.connections.length === 0) {
+      setFlowAnimationMode('off');
+    }
+  }, [canvasState.connections.length]);
+
+  const startFlowAnimation = useCallback((mode: 'sequential' | 'async') => {
+    setFlowAnimationMode(mode);
+    setFlowAnimationRunId(prev => prev + 1);
+  }, []);
+
+  const stopFlowAnimation = useCallback(() => {
+    setFlowAnimationMode('off');
+  }, []);
 
   // Fetch design data if designId is provided, with localStorage cache restore
   useEffect(() => {
@@ -1577,6 +1595,55 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, refres
         ref={containerRef}
         className="w-full md:w-4/5 flex-1 md:h-full relative bg-[radial-gradient(#e5e7eb_1px,transparent_1px)] dark:bg-[radial-gradient(#475569_1px,transparent_1px)] [background-size:20px_20px] overflow-hidden"
       >
+        <div className="absolute top-4 left-4 z-[1001] rounded-xl border border-gray-200 dark:border-slate-700 bg-white/95 dark:bg-slate-900/95 shadow-lg p-3 flex flex-col gap-2 min-w-[220px]">
+          <div className="text-xs font-semibold text-gray-700 dark:text-slate-300">Data Flow Simulation</div>
+          <div className="grid grid-cols-3 gap-1">
+            <button
+              onClick={() => startFlowAnimation('sequential')}
+              disabled={canvasState.connections.length === 0}
+              className={`px-2 py-1.5 text-xs rounded-md border transition-colors ${flowAnimationMode === 'sequential'
+                ? 'bg-sky-100 text-sky-700 border-sky-300 dark:bg-sky-900/40 dark:text-sky-300 dark:border-sky-700'
+                : 'bg-white text-gray-700 border-gray-300 hover:bg-gray-50 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-600 dark:hover:bg-slate-700'} disabled:opacity-50`}
+              title="Animate one connection after another"
+            >
+              Sequential
+            </button>
+            <button
+              onClick={() => startFlowAnimation('async')}
+              disabled={canvasState.connections.length === 0}
+              className={`px-2 py-1.5 text-xs rounded-md border transition-colors ${flowAnimationMode === 'async'
+                ? 'bg-emerald-100 text-emerald-700 border-emerald-300 dark:bg-emerald-900/40 dark:text-emerald-300 dark:border-emerald-700'
+                : 'bg-white text-gray-700 border-gray-300 hover:bg-gray-50 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-600 dark:hover:bg-slate-700'} disabled:opacity-50`}
+              title="Animate all connections concurrently"
+            >
+              Async
+            </button>
+            <button
+              onClick={stopFlowAnimation}
+              className="px-2 py-1.5 text-xs rounded-md border border-rose-300 text-rose-700 bg-rose-50 hover:bg-rose-100 transition-colors dark:border-rose-700 dark:text-rose-300 dark:bg-rose-900/30 dark:hover:bg-rose-900/45"
+              title="Stop data flow animation"
+            >
+              Stop
+            </button>
+          </div>
+          <div className="flex items-center gap-2">
+            <label htmlFor="flow-speed" className="text-[11px] text-gray-600 dark:text-slate-400 whitespace-nowrap">
+              Speed
+            </label>
+            <input
+              id="flow-speed"
+              type="range"
+              min={0.5}
+              max={2.5}
+              step={0.1}
+              value={flowAnimationSpeed}
+              onChange={(e) => setFlowAnimationSpeed(Number(e.target.value))}
+              className="w-full"
+            />
+            <span className="text-[11px] text-gray-600 dark:text-slate-400 w-10 text-right">{flowAnimationSpeed.toFixed(1)}x</span>
+          </div>
+        </div>
+
         <div className="absolute top-4 right-4 flex gap-2 z-[1001]">
            {(activeName || activeGroupId || activeConnectionIndex !== null) && (
               <button 
@@ -1755,6 +1822,13 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, refres
               objects={canvasState.objects}
               groupDragState={groupDragState}
               activeConnectionIndex={activeConnectionIndex}
+              flowAnimation={{
+                mode: flowAnimationMode,
+                runId: flowAnimationRunId,
+                speed: flowAnimationSpeed,
+                dotColor: flowAnimationMode === 'async' ? '#10B981' : '#0EA5E9',
+                dotRadius: 7,
+              }}
               onConnectionClick={(index) => {
                 setActiveConnectionIndex(index);
                 setActiveName(null);
