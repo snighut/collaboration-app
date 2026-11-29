@@ -35,6 +35,7 @@ const ChatSidebar: React.FC = () => {
   const [isGeneratingDesign, setIsGeneratingDesign] = useState(false);
   const [isRagLoading, setIsRagLoading] = useState(false);
   const [isInfoExpanded, setIsInfoExpanded] = useState(false);
+  const [useQwen, setUseQwen] = useState(true);
   // For streaming completion
   const [streamingCompletion, setStreamingCompletion] = useState('');
   const messagesEndRef = useRef<HTMLDivElement>(null);
@@ -73,7 +74,10 @@ const ChatSidebar: React.FC = () => {
 
     try {
       // Only send the latest user message as prompt for streaming demo
-      const stream = await askMistral(userMessage.content);
+      const stream = await askMistral(
+        userMessage.content,
+        useQwen ? 'qwen' : 'openai',
+      );
       if (!stream) throw new Error('No stream returned');
       const reader = stream.getReader();
       const decoder = new TextDecoder();
@@ -305,6 +309,15 @@ const ChatSidebar: React.FC = () => {
             <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">
               Ask me anything about system designs or generate visual architectures!
             </p>
+            <label className="mt-3 flex items-center gap-2 text-xs text-gray-700 dark:text-gray-300">
+              <input
+                type="checkbox"
+                checked={useQwen}
+                onChange={(event) => setUseQwen(event.target.checked)}
+                className="h-4 w-4 rounded border-gray-300 text-blue-600 focus:ring-blue-500"
+              />
+              <span>Use local Qwen model</span>
+            </label>
             <button
               onClick={() => setIsInfoExpanded(!isInfoExpanded)}
               className="mt-3 text-xs text-blue-600 dark:text-blue-400 hover:text-blue-700 dark:hover:text-blue-300 flex items-center gap-1 transition-colors"
