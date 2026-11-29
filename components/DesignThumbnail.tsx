@@ -12,11 +12,11 @@ export function DesignThumbnail({ src, alt, className, accessToken }: {
   const isPrivate = src.startsWith('/api/lab-thumbnails/');
 
   useEffect(() => {
-    if (!isPrivate || !accessToken) return;
+    if (!isPrivate) return;
     const controller = new AbortController();
     let objectUrl: string | undefined;
     fetch(src, {
-      headers: { Authorization: `Bearer ${accessToken}` },
+      headers: accessToken ? { Authorization: `Bearer ${accessToken}` } : undefined,
       signal: controller.signal,
       cache: 'no-store',
     }).then(async response => {

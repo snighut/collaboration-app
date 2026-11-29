@@ -8,13 +8,10 @@ export async function GET(
   if (!/^[a-zA-Z0-9-]+\.jpg$/.test(fileName)) {
     return new Response('Not found', { status: 404 });
   }
-  const authorization = request.headers.get('authorization');
-  if (!authorization?.startsWith('Bearer ')) {
-    return new Response('Unauthorized', { status: 401 });
-  }
   const baseUrl = process.env.DESIGN_SERVICE_URL || 'http://design-service:3000';
-  const response = await fetch(`${baseUrl}/api/v1/thumbnails/${fileName}`, {
-    headers: { authorization },
+  const authorization = request.headers.get('authorization');
+  const response = await fetch(`${baseUrl}/lab-thumbnails/${fileName}`, {
+    headers: authorization ? { authorization } : undefined,
     cache: 'no-store',
   });
   if (!response.ok) {
@@ -23,7 +20,7 @@ export async function GET(
   return new Response(response.body, {
     headers: {
       'Content-Type': 'image/jpeg',
-      'Cache-Control': 'private, no-store',
+      'Cache-Control': 'public, max-age=3600',
       'X-Content-Type-Options': 'nosniff',
     },
   });
