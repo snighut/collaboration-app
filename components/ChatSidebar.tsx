@@ -73,7 +73,7 @@ const ChatSidebar: React.FC = () => {
 
     try {
       // Only send the latest user message as prompt for streaming demo
-      const stream = await askMistral(userMessage.content);
+      const stream = await askMistral(userMessage.content, session?.access_token);
       if (!stream) throw new Error('No stream returned');
       const reader = stream.getReader();
       const decoder = new TextDecoder();
@@ -159,7 +159,9 @@ const ChatSidebar: React.FC = () => {
       const errorMessage: Message = {
         id: (Date.now() + 1).toString(),
         role: 'assistant',
-        content: 'Sorry, I encountered an error while processing your request.',
+        content: error instanceof Error && error.message === 'Anonymous chat limit reached. Please try again in a minute.'
+          ? error.message
+          : 'Sorry, I encountered an error while processing your request.',
         timestamp: new Date(),
       };
       setMessages(prev => [...prev, errorMessage]);
@@ -185,7 +187,7 @@ const ChatSidebar: React.FC = () => {
     setIsRagLoading(true);
 
     try {
-      const result = await ragChat(userMessage.content);
+      const result = await ragChat(userMessage.content, session?.access_token);
 
       if (result.success && result.data) {
         const assistantMessage: Message = {

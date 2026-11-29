@@ -6,7 +6,7 @@ interface Message {
 }
 
 // Streaming server action for Mistral LLM
-export async function askMistral(prompt: string) {
+export async function askMistral(prompt: string, accessToken?: string) {
   // Use an env var that changes based on where the app is running
   const LLM_SERVICE_URL = process.env.LLM_SERVICE_URL || 'http://localhost:3002';
   
@@ -18,13 +18,17 @@ export async function askMistral(prompt: string) {
     method: 'GET', // Changed from POST
     headers: { 
       // Changed 'Content-Type' (sent data) to 'Accept' (requested data format)
-      'Accept': 'text/event-stream' 
+      'Accept': 'text/event-stream',
+      ...(accessToken ? { 'Authorization': `Bearer ${accessToken}` } : {}),
     },
     // Body removed because GET requests ignore or block it
     cache: 'no-store',
   });
 
   if (!res.ok) {
+    if (res.status === 429) {
+      throw new Error('Anonymous chat limit reached. Please try again in a minute.');
+    }
     console.error(`LLM Service Error: ${res.status} ${res.statusText}`);
     throw new Error('Failed to reach LLM Service');
   }
@@ -122,7 +126,7 @@ export async function generateDesign(
 }
 
 // RAG Chat using LLM service
-export async function ragChat(prompt: string) {
+export async function ragChat(prompt: string, accessToken?: string) {
   try {
     const LLM_SERVICE_URL = process.env.LLM_SERVICE_URL || 'http://localhost:3002';
     
@@ -134,11 +138,15 @@ export async function ragChat(prompt: string) {
       method: 'GET',
       headers: {
         'Accept': 'application/json',
+        ...(accessToken ? { 'Authorization': `Bearer ${accessToken}` } : {}),
       },
       cache: 'no-store',
     });
 
     if (!response.ok) {
+      if (response.status === 429) {
+        throw new Error('Anonymous chat limit reached. Please try again in a minute.');
+      }
       const errorText = await response.text();
       console.error(`RAG Chat Error: ${response.status} ${response.statusText}`, errorText);
       throw new Error(`Failed to get RAG response: ${response.statusText}`);
