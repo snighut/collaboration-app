@@ -1,9 +1,13 @@
-name: Build and Push Multi-Arch Image
+name: Build and Push Collaboration Image
 
 on:
   push:
     branches:
-      - main  # This triggers the build every time you push code to main
+      - main
+
+permissions:
+  contents: read
+  packages: write
 
 jobs:
   build:
@@ -14,32 +18,24 @@ jobs:
 
       - name: Set up QEMU
         uses: docker/setup-qemu-action@v3
-        with:
-          platforms: all
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
 
-      - name: Set Tag
-        id: vars
-        run: |
-          TAG_NAME=$(date +'%Y%m%d-%H%M')
-          echo "tag=$TAG_NAME" >> $GITHUB_OUTPUT
-          echo "Generated Tag is: $TAG_NAME" # This will show in your Action logs
-
-      - name: Login to Docker Hub
+      - name: Login to GHCR
         uses: docker/login-action@v3
         with:
-          username: ${{ secrets.DOCKERHUB_USERNAME }}
-          password: ${{ secrets.DOCKERHUB_TOKEN }}
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Build and Push
         uses: docker/build-push-action@v6
         with:
           context: .
           push: true
-          # This handles the "Translation" for your GMKtec automatically
-          platforms: linux/amd64,linux/arm64
-          tags: |
-            ${{ secrets.DOCKERHUB_USERNAME }}/collaboration-app:latest
-            ${{ secrets.DOCKERHUB_USERNAME }}/collaboration-app:${{ steps.vars.outputs.tag }}
+          platforms: linux/amd64
+          tags: ghcr.io/snighut/homelab-collaboration-app:git-${{ github.sha }}
+          build-args: |
+            NEXT_PUBLIC_SUPABASE_URL=https://lnppkfdbbcxfxhbbztqv.supabase.co
+            NEXT_PUBLIC_SUPABASE_ANON_KEY=${{ secrets.NEXT_PUBLIC_SUPABASE_ANON_KEY }}
