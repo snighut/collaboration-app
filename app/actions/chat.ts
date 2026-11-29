@@ -13,13 +13,18 @@ interface GenerateDesignOptions {
   maxIterations?: number;
 }
 
-// Streaming server action for Mistral LLM
-export async function askMistral(prompt: string) {
+type ChatProvider = 'openai' | 'qwen';
+
+// Streaming server action for the selected chat provider.
+export async function askMistral(
+  prompt: string,
+  provider: ChatProvider = 'qwen',
+) {
   // Use an env var that changes based on where the app is running
   const LLM_SERVICE_URL = process.env.LLM_SERVICE_URL || 'http://localhost:3002';
   
   // 1. GET requests cannot have a body, so we encode the prompt as a query parameter
-  const params = new URLSearchParams({ prompt });
+  const params = new URLSearchParams({ prompt, provider });
   const urlWithParams = `${LLM_SERVICE_URL}/api/v1/llm/stream?${params.toString()}`;
 
   const res = await fetch(urlWithParams, {
