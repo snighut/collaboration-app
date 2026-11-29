@@ -5,26 +5,13 @@ interface Message {
   content: string;
 }
 
-interface GenerateDesignOptions {
-  enableRagContext?: boolean;
-  enableValidationLoop?: boolean;
-  validationThreshold?: number;
-  maxRefinementCycles?: number;
-  maxIterations?: number;
-}
-
-type ChatProvider = 'openai' | 'qwen';
-
-// Streaming server action for the selected chat provider.
-export async function askMistral(
-  prompt: string,
-  provider: ChatProvider = 'qwen',
-) {
+// Streaming server action for Mistral LLM
+export async function askMistral(prompt: string) {
   // Use an env var that changes based on where the app is running
   const LLM_SERVICE_URL = process.env.LLM_SERVICE_URL || 'http://localhost:3002';
   
   // 1. GET requests cannot have a body, so we encode the prompt as a query parameter
-  const params = new URLSearchParams({ prompt, provider });
+  const params = new URLSearchParams({ prompt });
   const urlWithParams = `${LLM_SERVICE_URL}/api/v1/llm/stream?${params.toString()}`;
 
   const res = await fetch(urlWithParams, {
@@ -83,7 +70,6 @@ export async function sendChatMessage(messages: Message[]) {
 export async function generateDesign(
   query: string,
   accessToken?: string,
-  options?: GenerateDesignOptions,
 ) {
   try {
     if (!accessToken) {
@@ -94,22 +80,13 @@ export async function generateDesign(
     }
 
     const LLM_SERVICE_URL = process.env.LLM_SERVICE_URL || 'http://localhost:3002';
-    const resolvedOptions: GenerateDesignOptions = {
-      enableRagContext: true,
-      enableValidationLoop: true,
-      validationThreshold: 85,
-      maxRefinementCycles: 3,
-      maxIterations: 12,
-      ...(options || {}),
-    };
-    
     const response = await fetch(`${LLM_SERVICE_URL}/api/v1/agent/generate-design`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
         'Authorization': `Bearer ${accessToken}`,
       },
-      body: JSON.stringify({ query, options: resolvedOptions }),
+      body: JSON.stringify({ query }),
       cache: 'no-store',
     });
 
