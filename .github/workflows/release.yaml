@@ -35,7 +35,7 @@ jobs:
           context: .
           push: true
           platforms: linux/amd64
-          tags: ghcr.io/snighut/homelab-collaboration-app:git-${{ github.sha }}
+          tags: ghcr.io/snighut/collaboration-app:git-${{ github.sha }}
           build-args: |
             NEXT_PUBLIC_SUPABASE_URL=https://lnppkfdbbcxfxhbbztqv.supabase.co
             NEXT_PUBLIC_SUPABASE_ANON_KEY=${{ secrets.NEXT_PUBLIC_SUPABASE_ANON_KEY }}
