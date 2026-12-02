@@ -1,5 +1,7 @@
 'use server'
 
+import type { ChatHistoryMessage } from '../../lib/chatHistory';
+
 interface Message {
   role: 'user' | 'assistant';
   content: string;
@@ -20,22 +22,19 @@ export async function askMistral(
   prompt: string,
   provider: ChatProvider = 'qwen',
   accessToken?: string,
+  history: ChatHistoryMessage[] = [],
 ) {
   // Use an env var that changes based on where the app is running
   const LLM_SERVICE_URL = process.env.LLM_SERVICE_URL || 'http://localhost:3002';
   
-  // 1. GET requests cannot have a body, so we encode the prompt as a query parameter
-  const params = new URLSearchParams({ prompt, provider });
-  const urlWithParams = `${LLM_SERVICE_URL}/api/v1/llm/stream?${params.toString()}`;
-
-  const res = await fetch(urlWithParams, {
-    method: 'GET', // Changed from POST
+  const res = await fetch(`${LLM_SERVICE_URL}/api/v1/llm/stream`, {
+    method: 'POST',
     headers: { 
-      // Changed 'Content-Type' (sent data) to 'Accept' (requested data format)
       'Accept': 'text/event-stream',
+      'Content-Type': 'application/json',
       ...(accessToken ? { 'Authorization': `Bearer ${accessToken}` } : {}),
     },
-    // Body removed because GET requests ignore or block it
+    body: JSON.stringify({ prompt, provider, history }),
     cache: 'no-store',
   });
 

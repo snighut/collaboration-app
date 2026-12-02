@@ -1,16 +1,21 @@
 'use client'
 
 import React, { useState, useRef, useEffect } from 'react';
-import { Send, Loader2, Bot, X, Sparkles, ExternalLink, BookOpen } from 'lucide-react';
-import { sendChatMessage, askMistral, generateDesign, ragChat } from '../app/actions/chat';
+import { Send, Loader2, Bot, X, Sparkles, ExternalLink, Plus, FileImage, FileText } from 'lucide-react';
+import { askMistral, generateDesign } from '../app/actions/chat';
 import { useRouter } from 'next/navigation';
 import { useAuth } from './AuthProvider';
+import { readChatStream } from '../lib/chatStream';
+import { answerChatAttachment, MAX_ATTACHMENT_PROMPT_LENGTH, validateChatAttachmentSelection } from '../lib/chatAttachments';
+import { prepareChatHistory } from '../lib/chatHistory';
 
 interface Message {
   id: string;
   role: 'user' | 'assistant';
   content: string;
   timestamp: Date;
+  attachmentName?: string;
+  includeInContext?: boolean;
   designId?: string;
   reasoning?: string[];
   validationDetails?: {
@@ -33,13 +38,34 @@ const ChatSidebar: React.FC = () => {
   const [inputValue, setInputValue] = useState('');
   const [isLoading, setIsLoading] = useState(false);
   const [isGeneratingDesign, setIsGeneratingDesign] = useState(false);
-  const [isRagLoading, setIsRagLoading] = useState(false);
+  const [attachment, setAttachment] = useState<File | null>(null);
+  const [attachmentError, setAttachmentError] = useState('');
+  const [isDraggingAttachment, setIsDraggingAttachment] = useState(false);
+  const [contextNotice, setContextNotice] = useState('');
   const [isInfoExpanded, setIsInfoExpanded] = useState(false);
   const [useQwen, setUseQwen] = useState(true);
   // For streaming completion
   const [streamingCompletion, setStreamingCompletion] = useState('');
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const conversationVersion = useRef(0);
+  const contextOwner = useRef(session?.user.id ?? null);
+  const isBusy = isLoading || isGeneratingDesign;
+
+  const resetConversation = React.useCallback(() => {
+    conversationVersion.current += 1;
+    setMessages([]);
+    setInputValue('');
+    setAttachment(null);
+    setAttachmentError('');
+    setContextNotice('');
+    setStreamingCompletion('');
+    setIsDraggingAttachment(false);
+    setIsLoading(false);
+    setIsGeneratingDesign(false);
+    if (fileInputRef.current) fileInputRef.current.value = '';
+  }, []);
 
   const scrollToBottom = () => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -47,7 +73,7 @@ const ChatSidebar: React.FC = () => {
 
   useEffect(() => {
     scrollToBottom();
-  }, [messages]);
+  }, [messages, streamingCompletion]);
 
   useEffect(() => {
     if (isExpanded && inputRef.current) {
@@ -55,15 +81,81 @@ const ChatSidebar: React.FC = () => {
     }
   }, [isExpanded]);
 
+  React.useLayoutEffect(() => {
+    const owner = session?.user.id ?? null;
+    if (contextOwner.current !== owner) {
+      contextOwner.current = owner;
+      resetConversation();
+    }
+  }, [session?.user.id, resetConversation]);
+
+  const selectAttachment = (files: File[]) => {
+    const error = validateChatAttachmentSelection(files);
+    setAttachmentError(error || '');
+    setAttachment(error ? null : files[0]);
+    if (!error) {
+      setUseQwen(true);
+      inputRef.current?.focus();
+    }
+  };
+
+  const handleAttachmentChange = (event: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(event.target.files || []);
+    event.target.value = '';
+    if (files.length) selectAttachment(files);
+  };
+
+  const handleAttachmentDragOver = (event: React.DragEvent<HTMLFormElement>) => {
+    if (!event.dataTransfer.types.includes('Files')) return;
+    event.preventDefault();
+    event.stopPropagation();
+    event.dataTransfer.dropEffect = isBusy ? 'none' : 'copy';
+    setIsDraggingAttachment(!isBusy);
+  };
+
+  const handleAttachmentDrop = (event: React.DragEvent<HTMLFormElement>) => {
+    if (!event.dataTransfer.types.includes('Files') && !event.dataTransfer.files.length) return;
+    event.preventDefault();
+    event.stopPropagation();
+    setIsDraggingAttachment(false);
+    if (isBusy) {
+      setAttachmentError('Wait for the current response before attaching another file.');
+      return;
+    }
+    selectAttachment(Array.from(event.dataTransfer.files));
+  };
+
   // Streaming chat handler
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!inputValue.trim() || isLoading) return;
+    if ((!inputValue.trim() && !attachment) || isBusy) return;
+    if (inputValue.trim().length > MAX_ATTACHMENT_PROMPT_LENGTH) {
+      setAttachmentError('Chat questions must be at most 2,000 characters.');
+      return;
+    }
+    const prompt = inputValue.trim() || (
+      attachment?.type === 'application/pdf' ? 'Summarize this document.' : 'Describe this image.'
+    );
+    let context: ReturnType<typeof prepareChatHistory>;
+    try {
+      context = prepareChatHistory(
+        prompt,
+        messages.filter(message => message.includeInContext)
+          .map(({ role, content }) => ({ role, content })),
+        Boolean(attachment),
+      );
+    } catch (error) {
+      setAttachmentError(error instanceof Error ? error.message : 'The conversation could not be prepared.');
+      return;
+    }
+    const version = conversationVersion.current;
+    const isCurrentConversation = () => conversationVersion.current === version;
 
     const userMessage: Message = {
       id: Date.now().toString(),
       role: 'user',
-      content: inputValue.trim(),
+      content: prompt,
+      attachmentName: attachment?.name,
       timestamp: new Date(),
     };
 
@@ -71,163 +163,81 @@ const ChatSidebar: React.FC = () => {
     setInputValue('');
     setIsLoading(true);
     setStreamingCompletion('');
+    setAttachmentError('');
+    setContextNotice(context.droppedMessages
+      ? 'Earlier exchanges were omitted to fit the model context. They are still visible above.'
+      : '');
+
+    const addReply = (content: string) => {
+      if (!isCurrentConversation()) return;
+      setMessages(prev => [
+        ...prev.map(message => message.id === userMessage.id
+          ? { ...message, includeInContext: true }
+          : message),
+        {
+          id: (Date.now() + 1).toString(),
+          role: 'assistant',
+          content,
+          timestamp: new Date(),
+          includeInContext: true,
+        },
+      ]);
+    };
 
     try {
-      // Only send the latest user message as prompt for streaming demo
+      if (attachment) {
+        const response = await answerChatAttachment(prompt, attachment, session?.access_token, context.history);
+        addReply(response);
+        return;
+      }
       const stream = await askMistral(
         userMessage.content,
         useQwen ? 'qwen' : 'openai',
         session?.access_token,
+        context.history,
       );
       if (!stream) throw new Error('No stream returned');
-      const reader = stream.getReader();
-      const decoder = new TextDecoder();
-      let done = false;
       let completion = '';
-      
-      // We keep a buffer for incoming text to handle partial SSE frames
-      let buffer = '';
 
       try {
-        while (!done) {
-          const { value, done: streamDone } = await reader.read();
-          if (value) {
-            // Append new chunk to our buffer
-            // { stream: true } handles multi-byte characters split across chunks
-            buffer += decoder.decode(value, { stream: true });
-            
-            // SSE standard uses double newlines to separate data packets
-            const parts = buffer.split('\n\n');
-            
-            // The last part might be incomplete, so we keep it in the buffer
-            buffer = parts.pop() || '';
-
-            for (const part of parts) {
-              const line = part.trim();
-                // DEBUG: Log every received line for diagnosis
-                console.debug('[SSE Stream Line]', line);
-              if (line.startsWith('data: ')) {
-                const content = line.replace('data: ', '');
-                
-                // Only append if it's not the [DONE] signal
-                if (content !== '[DONE]') {
-                  completion += content;
-                  setStreamingCompletion(completion);
-                }
-              }
-            }
-          }
-          done = streamDone;
-        }
-
-      } catch (readError) {
-        // If we have completion text, it's just a 'Connection Closed' at the tail end.
-        // We log it as a warning instead of a crash.
-        console.warn('Stream closed during read, but data was captured.');
-      } finally {
-        // When you call decoder.decode() without any arguments, the stream option automatically defaults to false. 
-        // This is a built-in signal to the decoder that the stream is officially over, 
-        // telling it to flush any "dangling" bytes (like half of a multi-byte character) and clear its internal buffer.
-        const finalBit = decoder.decode(); 
-        
-        // Process any remaining data in the final bit/buffer
-        const finalFull = buffer + finalBit;
-        if (finalFull) {
-          const finalParts = finalFull.split('\n\n');
-          for (const part of finalParts) {
-            const line = part.trim();
-            if (line.startsWith('data: ')) {
-              const content = line.replace('data: ', '');
-              if (content !== '[DONE]') {
-                completion += content;
-              }
-            }
-          }
+        for await (const content of readChatStream(stream)) {
+          if (!isCurrentConversation()) return;
+          completion += content;
           setStreamingCompletion(completion);
         }
+      } catch (readError) {
+        if (!completion) throw readError;
+        console.warn('Chat stream interrupted after receiving a partial response.', readError);
       }
 
-      // Only add the assistant message if we actually got content
-      if (completion.trim()) {
-        const assistantMessage: Message = {
-          id: (Date.now() + 1).toString(),
-          role: 'assistant',
-          content: completion,
-          timestamp: new Date(),
-        };
-        setMessages(prev => [...prev, assistantMessage]);
-      }
+      if (!isCurrentConversation()) return;
+      if (!completion.trim()) throw new Error('The model returned an empty answer.');
+      addReply(completion);
       setStreamingCompletion('');
     } catch (error) {
+      if (!isCurrentConversation()) return;
       // This catch handles actual failures (backend down, 500 error, etc.)
       console.error('Error calling streaming chat:', error);
       const errorMessage: Message = {
         id: (Date.now() + 1).toString(),
         role: 'assistant',
-        content: error instanceof Error && error.message === 'Anonymous chat limit reached. Please try again in a minute.'
+        content: error instanceof Error && (attachment || error.message === 'Anonymous chat limit reached. Please try again in a minute.')
           ? error.message
           : 'Sorry, I encountered an error while processing your request.',
         timestamp: new Date(),
       };
       setMessages(prev => [...prev, errorMessage]);
       setStreamingCompletion('');
+      if (attachment) setInputValue(prompt);
     } finally {
-      setIsLoading(false);
-    }
-  };
-
-  // Handle RAG Chat
-  const handleRagChat = async () => {
-    if (!inputValue.trim() || isLoading || isGeneratingDesign || isRagLoading) return;
-
-    const userMessage: Message = {
-      id: Date.now().toString(),
-      role: 'user',
-      content: inputValue.trim(),
-      timestamp: new Date(),
-    };
-
-    setMessages(prev => [...prev, userMessage]);
-    setInputValue('');
-    setIsRagLoading(true);
-
-    try {
-      const result = await ragChat(userMessage.content, session?.access_token);
-
-      if (result.success && result.data) {
-        const assistantMessage: Message = {
-          id: (Date.now() + 1).toString(),
-          role: 'assistant',
-          content: `📚 **RAG Response:**\n\n${result.data.content}`,
-          timestamp: new Date(),
-        };
-        setMessages(prev => [...prev, assistantMessage]);
-      } else {
-        const errorMessage: Message = {
-          id: (Date.now() + 1).toString(),
-          role: 'assistant',
-          content: `❌ Failed to get RAG response: ${result.error || 'Unknown error'}`,
-          timestamp: new Date(),
-        };
-        setMessages(prev => [...prev, errorMessage]);
-      }
-    } catch (error) {
-      console.error('Error calling RAG Chat:', error);
-      const errorMessage: Message = {
-        id: (Date.now() + 1).toString(),
-        role: 'assistant',
-        content: '❌ An error occurred while getting RAG response. Please try again.',
-        timestamp: new Date(),
-      };
-      setMessages(prev => [...prev, errorMessage]);
-    } finally {
-      setIsRagLoading(false);
+      if (isCurrentConversation()) setIsLoading(false);
     }
   };
 
   // Handle design generation with AI agent
   const handleGenerateDesign = async () => {
-    if (!inputValue.trim() || isLoading || isGeneratingDesign || isRagLoading) return;
+    if (!inputValue.trim() || isBusy || attachment) return;
+    const version = conversationVersion.current;
 
     const userMessage: Message = {
       id: Date.now().toString(),
@@ -243,6 +253,7 @@ const ChatSidebar: React.FC = () => {
     try {
       const accessToken = session?.access_token;
       const result = await generateDesign(userMessage.content, accessToken);
+      if (conversationVersion.current !== version) return;
 
       if (result.success && result.data) {
         const assistantMessage: Message = {
@@ -266,6 +277,7 @@ const ChatSidebar: React.FC = () => {
         setMessages(prev => [...prev, errorMessage]);
       }
     } catch (error) {
+      if (conversationVersion.current !== version) return;
       console.error('Error generating design:', error);
       const errorMessage: Message = {
         id: (Date.now() + 1).toString(),
@@ -275,7 +287,7 @@ const ChatSidebar: React.FC = () => {
       };
       setMessages(prev => [...prev, errorMessage]);
     } finally {
-      setIsGeneratingDesign(false);
+      if (conversationVersion.current === version) setIsGeneratingDesign(false);
     }
   };
 
@@ -302,6 +314,14 @@ const ChatSidebar: React.FC = () => {
                 AI Assistant
               </h2>
               <button
+                type="button"
+                onClick={resetConversation}
+                disabled={isBusy}
+                className="rounded-lg px-2 py-1 text-xs text-blue-600 dark:text-blue-400 hover:bg-gray-100 dark:hover:bg-neutral-700 disabled:opacity-50"
+              >
+                New chat
+              </button>
+              <button
                 onClick={() => setIsExpanded(false)}
                 className="p-1.5 hover:bg-gray-100 dark:hover:bg-neutral-700 rounded-lg text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-200 transition-colors"
                 aria-label="Close AI chat"
@@ -316,6 +336,7 @@ const ChatSidebar: React.FC = () => {
               <input
                 type="checkbox"
                 checked={useQwen}
+                disabled={isBusy || Boolean(attachment)}
                 onChange={(event) => setUseQwen(event.target.checked)}
                 className="h-4 w-4 rounded border-gray-300 text-blue-600 focus:ring-blue-500"
               />
@@ -342,7 +363,7 @@ const ChatSidebar: React.FC = () => {
                 </div>
                 <div className="mt-2 p-3 bg-neutral-50 dark:bg-neutral-800 border border-neutral-200 dark:border-neutral-700 rounded-lg">
                   <p className="text-xs text-gray-700 dark:text-gray-300 leading-relaxed">
-                    <span className="font-semibold text-neutral-900 dark:text-neutral-100">Knowledge Base</span> uses RAG to answer questions via vector search.
+                    <span className="font-semibold text-neutral-900 dark:text-neutral-100">Attachments</span> use local Qwen to read PNG, JPEG, WebP images and PDFs. One file up to 10 MiB; PDFs may contain at most 4 pages. Files are not added to a knowledge base.
                   </p>
                 </div>
               </>
@@ -381,6 +402,11 @@ const ChatSidebar: React.FC = () => {
                           : 'bg-gray-100 dark:bg-neutral-700 text-gray-900 dark:text-gray-100'
                       }`}
                     >
+                      {message.attachmentName && (
+                        <p className="mb-1 text-xs break-all">
+                          Attachment: {message.attachmentName}
+                        </p>
+                      )}
                       <p className="text-sm whitespace-pre-wrap break-words">
                         {message.content}
                         {/* If this is the last assistant message and streaming, append streamingCompletion */}
@@ -446,7 +472,7 @@ const ChatSidebar: React.FC = () => {
                     </div>
                   </div>
                 )}
-                {(isLoading || isGeneratingDesign || isRagLoading) && (
+                {isBusy && (
                   <div className="flex justify-start">
                     <div className="bg-gray-100 dark:bg-neutral-700 rounded-2xl px-4 py-3 flex items-center gap-2">
                       <Loader2 className="text-gray-500 dark:text-gray-400 animate-spin" size={20} />
@@ -455,9 +481,9 @@ const ChatSidebar: React.FC = () => {
                           Generating design...
                         </span>
                       )}
-                      {isRagLoading && (
+                      {isLoading && attachment && (
                         <span className="text-sm text-gray-600 dark:text-gray-300">
-                          Searching knowledge base...
+                          Reading attachment...
                         </span>
                       )}
                     </div>
@@ -472,8 +498,67 @@ const ChatSidebar: React.FC = () => {
         {/* Input Area - Fixed at bottom */}
         {isExpanded && (
           <div className="p-3 md:p-4 border-t border-gray-200 dark:border-neutral-700 bg-white dark:bg-neutral-800 shrink-0">
-            <form onSubmit={handleSubmit} className="flex flex-col gap-2">
+            <form
+              onSubmit={handleSubmit}
+              onDragEnter={handleAttachmentDragOver}
+              onDragOver={handleAttachmentDragOver}
+              onDragLeave={(event) => {
+                if (!(event.relatedTarget instanceof Node) || !event.currentTarget.contains(event.relatedTarget)) {
+                  setIsDraggingAttachment(false);
+                }
+              }}
+              onDrop={handleAttachmentDrop}
+              aria-label="Chat composer"
+              className={`flex flex-col gap-2 ${isDraggingAttachment ? 'rounded-xl outline outline-2 outline-offset-4 outline-blue-500 bg-blue-50 dark:bg-blue-950' : ''}`}
+            >
+              {isDraggingAttachment && (
+                <p role="status" className="text-sm text-blue-700 dark:text-blue-300">
+                  Drop one image or PDF here
+                </p>
+              )}
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept="image/png,image/jpeg,image/webp,application/pdf"
+                onChange={handleAttachmentChange}
+                aria-label="Choose an image or PDF"
+                disabled={isBusy}
+                className="sr-only"
+                tabIndex={-1}
+              />
+              {attachment && (
+                <div className="flex items-center gap-2 rounded-lg border border-gray-200 dark:border-neutral-600 p-2 text-sm text-gray-700 dark:text-gray-200">
+                  {attachment.type === 'application/pdf' ? <FileText size={20} aria-hidden="true" /> : <FileImage size={20} aria-hidden="true" />}
+                  <span className="min-w-0 flex-1 truncate" title={attachment.name}>{attachment.name}</span>
+                  <button
+                    type="button"
+                    onClick={() => { setAttachment(null); setAttachmentError(''); }}
+                    aria-label={`Remove attachment ${attachment.name}`}
+                    disabled={isBusy}
+                    className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg hover:bg-gray-100 dark:hover:bg-neutral-700 disabled:opacity-50"
+                  >
+                    <X size={18} />
+                  </button>
+                </div>
+              )}
+              {attachment && (
+                <p className="text-xs text-gray-500 dark:text-gray-400">
+                  This file stays available for follow-up questions until removed or replaced. New chat clears all context.
+                </p>
+              )}
+              {contextNotice && <p role="status" className="text-xs text-amber-700 dark:text-amber-300">{contextNotice}</p>}
+              {attachmentError && <p role="alert" className="text-xs text-red-600 dark:text-red-400">{attachmentError}</p>}
               <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={() => fileInputRef.current?.click()}
+                  aria-label="Attach an image or PDF"
+                  title="Attach an image or PDF (10 MiB; PDF up to 4 pages)"
+                  disabled={isBusy}
+                  className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-gray-200 dark:border-neutral-600 text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-neutral-700 disabled:opacity-50"
+                >
+                  <Plus size={20} />
+                </button>
                 <textarea
                   ref={inputRef}
                   value={inputValue}
@@ -482,7 +567,8 @@ const ChatSidebar: React.FC = () => {
                   placeholder="Ask a question or describe a system design..."
                   rows={2}
                   className="flex-1 px-3 py-2 text-base bg-gray-50 dark:bg-neutral-900 border border-gray-200 dark:border-neutral-600 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500 dark:focus:ring-blue-400 resize-none text-gray-900 dark:text-gray-100 placeholder-gray-400 dark:placeholder-gray-500"
-                  disabled={isLoading || isGeneratingDesign || isRagLoading}
+                  disabled={isBusy}
+                  maxLength={attachment ? MAX_ATTACHMENT_PROMPT_LENGTH : undefined}
                   style={{ 
                     fontSize: '16px',
                     WebkitTextSizeAdjust: '100%',
@@ -494,26 +580,17 @@ const ChatSidebar: React.FC = () => {
                 <div className="flex gap-2">
                   <button
                     type="submit"
-                    disabled={!inputValue.trim() || isLoading || isGeneratingDesign || isRagLoading}
+                    disabled={(!inputValue.trim() && !attachment) || isBusy}
                     className="flex-1 flex items-center justify-center gap-1 px-3 md:px-4 py-2 bg-neutral-900 hover:bg-neutral-700 dark:bg-neutral-200 dark:hover:bg-white text-white dark:text-neutral-900 text-sm font-medium rounded-xl transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
                   >
                     <Send size={18} />
                     <span>Chat</span>
                   </button>
-                  <button
-                    type="button"
-                    onClick={handleRagChat}
-                    disabled={!inputValue.trim() || isLoading || isGeneratingDesign || isRagLoading}
-                    className="flex-1 flex items-center justify-center gap-1 px-3 md:px-4 py-2 bg-neutral-200 hover:bg-neutral-300 dark:bg-neutral-700 dark:hover:bg-neutral-600 text-neutral-900 dark:text-neutral-100 text-sm font-medium rounded-xl transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-                  >
-                    <BookOpen size={18} />
-                    <span>Knowledge Base</span>
-                  </button>
                 </div>
                 <button
                   type="button"
                   onClick={handleGenerateDesign}
-                  disabled={!inputValue.trim() || isLoading || isGeneratingDesign || isRagLoading}
+                  disabled={!inputValue.trim() || isBusy || Boolean(attachment)}
                   className="w-full flex items-center justify-center gap-1 px-3 md:px-4 py-2 bg-neutral-900 hover:bg-neutral-700 dark:bg-neutral-200 dark:hover:bg-white text-white dark:text-neutral-900 text-sm font-medium rounded-xl transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
                 >
                   <Sparkles size={18} />
@@ -522,7 +599,7 @@ const ChatSidebar: React.FC = () => {
               </div>
             </form>
             <p className="text-xs text-gray-400 dark:text-gray-500 mt-2">
-              Press Enter for chat • Use "Knowledge Base" for RAG answers • "Generate Design" for visual architecture
+              Use + or drop an image or PDF onto the message box (10 MiB, up to 4 PDF pages) • Press Enter for chat • Attachments use local Qwen
             </p>
           </div>
         )}

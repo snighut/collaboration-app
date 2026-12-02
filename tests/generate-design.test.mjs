@@ -12,7 +12,16 @@ const { generateDesign } = await import(`data:text/javascript;base64,${Buffer.fr
 test('generateDesign sends only supported request fields', async (t) => {
   t.mock.method(globalThis, 'fetch', async (url, request) => {
     assert.match(url, /\/api\/v1\/agent\/generate-design$/);
-    assert.deepEqual(JSON.parse(request.body), { query: 'Design a small web app' });
+    assert.deepEqual(JSON.parse(request.body), {
+      query: 'Design a small web app',
+      options: {
+        enableRagContext: true,
+        enableValidationLoop: true,
+        validationThreshold: 85,
+        maxRefinementCycles: 3,
+        maxIterations: 12,
+      },
+    });
     assert.equal(request.headers.Authorization, 'Bearer test-token');
     return new Response(JSON.stringify({ designId: 'test-id', name: 'Test', reasoning: [], metadata: {} }));
   });

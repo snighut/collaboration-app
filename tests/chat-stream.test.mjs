@@ -1,0 +1,71 @@
+import { readFile } from 'node:fs/promises';
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import ts from 'typescript';
+
+const source = await readFile(new URL('../lib/chatStream.ts', import.meta.url), 'utf8');
+const javascript = ts.transpileModule(source, {
+  compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2020 },
+}).outputText;
+const { readChatStream } = await import(`data:text/javascript;base64,${Buffer.from(javascript).toString('base64')}`);
+
+function streamOf(...chunks) {
+  return new ReadableStream({
+    start(controller) {
+      for (const chunk of chunks) {
+        controller.enqueue(typeof chunk === 'string' ? new TextEncoder().encode(chunk) : chunk);
+      }
+      controller.close();
+    },
+  });
+}
+
+async function collect(stream) {
+  let content = '';
+  for await (const chunk of readChatStream(stream)) content += chunk;
+  return content;
+}
+
+test('removes every SSE prefix while preserving Markdown, blank lines, and token spacing', async () => {
+  const stream = streamOf(
+    'data: Here is \n\ndata: a list:  \ndata: \ndata: - **first**\ndata:   indented code\n\n',
+    'data: \ndata: second line\n\ndata: [DONE]\n\n',
+  );
+  assert.equal(await collect(stream), 'Here is a list:  \n\n- **first**\n  indented code\nsecond line');
+});
+
+test('handles split UTF-8 characters, SSE fields, and all line endings across byte boundaries', async () => {
+  const bytes = new TextEncoder().encode(': heartbeat\r\nevent: message\r\nid: 1\r\ndata: caf\u00e9 \ud83d\ude42\r\ndata: next\r\n\r\ndata: end\r\rdata: [DONE]\r\r');
+  const stream = streamOf(...Array.from(bytes, (byte) => Uint8Array.of(byte)));
+  assert.equal(await collect(stream), 'caf\u00e9 \ud83d\ude42\nnextend');
+});
+
+test('handles optional data-field spaces and flushes an unterminated final event', async () => {
+  const stream = streamOf('data:hello\n\ndata: \ndata\n\ndata: literal data: remains\ndata:   code  ');
+  assert.equal(await collect(stream), 'hello\nliteral data: remains\n  code  ');
+});
+
+test('stops at DONE and releases the reader even if the connection stays open', async () => {
+  let cancelled = false;
+  const stream = new ReadableStream({
+    start(controller) {
+      controller.enqueue(new TextEncoder().encode('data: answer\n\ndata: [DONE]\n\ndata: ignored\n\n'));
+    },
+    cancel() {
+      cancelled = true;
+    },
+  });
+  assert.equal(await collect(stream), 'answer');
+  assert.equal(cancelled, true);
+  assert.equal(stream.locked, false);
+});
+
+test('propagates read failures and releases the reader', async () => {
+  const stream = new ReadableStream({
+    start(controller) {
+      controller.error(new Error('Connection lost'));
+    },
+  });
+  await assert.rejects(collect(stream), /Connection lost/);
+  assert.equal(stream.locked, false);
+});
