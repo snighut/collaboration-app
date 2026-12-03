@@ -130,15 +130,15 @@ const App: React.FC = () => {
           ))}
           
           {/* Projects Section */}
-          <section id="creative-hub-trigger" aria-labelledby="featured-projects-heading" className="rounded-3xl border border-violet-200 bg-gradient-to-br from-indigo-50 via-fuchsia-50 to-sky-50 p-6 dark:border-violet-800/70 dark:from-indigo-950/60 dark:via-fuchsia-950/40 dark:to-sky-950/50 md:p-8 scroll-mt-24">
+          <section id="creative-hub-trigger" aria-labelledby="featured-projects-heading" className="rounded-3xl border border-neutral-200 bg-white p-6 dark:border-neutral-700 dark:bg-neutral-800 md:p-8 scroll-mt-24">
             {/* Section Header */}
             <div className="text-center mb-8">
-              <h2 id="featured-projects-heading" className="text-3xl sm:text-4xl font-black text-violet-900 dark:text-violet-100 mb-2 text-balance">Featured Projects</h2>
+              <h2 id="featured-projects-heading" className="text-3xl sm:text-4xl font-black text-neutral-900 dark:text-neutral-100 mb-2 text-balance">Featured Projects</h2>
             </div>
 
             <div className="grid grid-cols-1 xl:grid-cols-3 gap-6">
               {/* Creative Prompt to Design App */}
-              <div className="flex flex-col bg-gradient-to-br from-indigo-700 via-violet-700 to-fuchsia-800 p-6 rounded-3xl shadow-xl shadow-violet-900/20 border border-violet-400/30 w-full">
+              <div className="flex flex-col bg-teal-700 p-6 rounded-3xl shadow-xl shadow-teal-900/10 border border-teal-600 w-full">
               <div className="w-12 h-12 bg-white/10 ring-1 ring-white/25 rounded-2xl flex items-center justify-center mx-auto mb-4">
                 <Sparkles className="text-white" size={28} aria-hidden="true" />
               </div>
@@ -149,7 +149,7 @@ const App: React.FC = () => {
               <div className="flex justify-center mt-auto">
                 <Link
                   href="/design?id=new"
-                  className="inline-flex w-full justify-center items-center gap-2 px-4 py-3 bg-white hover:bg-violet-50 text-violet-900 text-center text-sm font-bold rounded-2xl shadow-lg transition-colors duration-200 motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white focus-visible:ring-offset-4 focus-visible:ring-offset-violet-700"
+                  className="inline-flex w-full justify-center items-center gap-2 px-4 py-3 bg-white text-teal-900 text-center text-sm font-bold rounded-2xl shadow-lg hover:shadow-xl hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white focus-visible:ring-offset-4 focus-visible:ring-offset-teal-700"
                 >
                   Start Creating
                 </Link>
@@ -157,7 +157,7 @@ const App: React.FC = () => {
             </div>
 
             {/* My Designs */}
-            <div id="my-creations-section" className="flex flex-col bg-gradient-to-br from-sky-700 via-blue-700 to-indigo-800 p-6 rounded-3xl shadow-xl shadow-blue-900/20 border border-sky-400/30 w-full scroll-mt-24">
+            <div id="my-creations-section" className="flex flex-col bg-sky-700 p-6 rounded-3xl shadow-xl shadow-sky-900/10 border border-sky-600 w-full scroll-mt-24">
               <div className="w-12 h-12 bg-white/10 ring-1 ring-white/25 rounded-2xl flex items-center justify-center mx-auto mb-4">
                 <Layout className="text-white" size={28} aria-hidden="true" />
               </div>
@@ -168,7 +168,7 @@ const App: React.FC = () => {
               <div className="flex justify-center mt-auto">
                 <Link
                   href="/mydesigns"
-                  className="inline-flex w-full justify-center items-center gap-2 px-4 py-3 bg-white hover:bg-sky-50 text-blue-900 text-center text-sm font-bold rounded-2xl shadow-lg transition-colors duration-200 motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white focus-visible:ring-offset-4 focus-visible:ring-offset-blue-700"
+                  className="inline-flex w-full justify-center items-center gap-2 px-4 py-3 bg-white text-sky-900 text-center text-sm font-bold rounded-2xl shadow-lg hover:shadow-xl hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white focus-visible:ring-offset-4 focus-visible:ring-offset-sky-700"
                 >
                   Go To My Designs
                 </Link>
@@ -176,7 +176,7 @@ const App: React.FC = () => {
             </div>
 
             {/* Stock Analysis */}
-            <div className="flex flex-col bg-gradient-to-br from-emerald-700 via-teal-700 to-cyan-800 p-6 rounded-3xl shadow-xl shadow-teal-900/20 border border-emerald-400/30 w-full scroll-mt-24">
+            <div className="flex flex-col bg-amber-700 p-6 rounded-3xl shadow-xl shadow-amber-900/10 border border-amber-600 w-full scroll-mt-24">
               <div className="w-12 h-12 bg-white/10 ring-1 ring-white/25 rounded-2xl flex items-center justify-center mx-auto mb-4">
                 <TrendingUp className="text-white" size={28} aria-hidden="true" />
               </div>
@@ -187,7 +187,7 @@ const App: React.FC = () => {
               <div className="flex justify-center mt-auto">
                 <Link
                   href="/stockAnalysis"
-                  className="inline-flex w-full justify-center items-center gap-2 px-4 py-3 bg-white hover:bg-emerald-50 text-teal-900 text-center text-sm font-bold rounded-2xl shadow-lg transition-colors duration-200 motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white focus-visible:ring-offset-4 focus-visible:ring-offset-teal-700"
+                  className="inline-flex w-full justify-center items-center gap-2 px-4 py-3 bg-white text-amber-900 text-center text-sm font-bold rounded-2xl shadow-lg hover:shadow-xl hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white focus-visible:ring-offset-4 focus-visible:ring-offset-amber-700"
                 >
                   Open Stock Analysis
                 </Link>
