@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useTransition, useCallback, useRef } from 'react';
 import { useRouter } from 'next/navigation';
+import Link from 'next/link';
 import { getDesigns, deleteDesign } from '../actions/designs';
 import { ThemeToggleButton } from '@/components/ThemeToggleButton';
 import { useTheme } from '../../components/ThemeProvider';
@@ -16,6 +17,8 @@ import { Home, Grid3x3, List, Plus, Loader2, ImageIcon, Edit, Trash2, Calendar, 
 import { useAuth } from '../../components/AuthProvider';
 import { Design } from '@/types';
 import { DesignThumbnail } from '@/components/DesignThumbnail';
+
+const primaryActionClasses = 'inline-flex items-center justify-center gap-2 rounded-lg bg-teal-700 font-medium text-white shadow-sm shadow-teal-900/10 transition-colors hover:bg-teal-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-500 focus-visible:ring-offset-2 dark:focus-visible:ring-offset-slate-900';
 
 function MyDesigns() {
   const [menuOpen, setMenuOpen] = useState(false);
@@ -100,18 +103,18 @@ function MyDesigns() {
   return (
     <>
       <ChatSidebar />
-      <div className="min-h-screen bg-neutral-50 dark:bg-neutral-900">
+      <div className="min-h-screen bg-gradient-to-br from-sky-50 via-slate-50 to-teal-50 dark:from-slate-950 dark:via-slate-900 dark:to-teal-950">
       {/* Header */}
-      <header className="fixed top-0 left-0 right-0 h-16 bg-white/80 dark:bg-neutral-800/80 backdrop-blur-md border-b border-gray-200 dark:border-neutral-700 z-50 flex items-center justify-between px-4 sm:px-8 shadow-sm">
+      <header className="fixed top-0 left-0 right-0 h-16 bg-white/90 dark:bg-slate-900/90 backdrop-blur-md border-b border-sky-200/70 dark:border-teal-900/60 z-50 flex items-center justify-between px-4 sm:px-8 shadow-sm shadow-sky-900/5">
         <div className="flex items-center gap-2 sm:gap-4 min-w-0">
-          <button
-            onClick={() => router.push('/')}
-            className="flex items-center gap-2 text-gray-600 dark:text-gray-300 hover:text-blue-600 dark:hover:text-blue-400 transition-colors min-w-0"
+          <Link
+            href="/"
+            className="flex items-center gap-2 rounded-md text-teal-700 dark:text-teal-300 hover:text-teal-900 dark:hover:text-teal-100 transition-colors min-w-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-500"
             title="Click here to load Swapnil's Homepage"
           >
-            <Home size={20} />
+            <Home size={20} aria-hidden="true" />
             <span className="font-medium hidden xs:inline">Home</span>
-          </button>
+          </Link>
           <h1 className="text-base sm:text-xl font-bold text-neutral-900 dark:text-neutral-100 uppercase tracking-tight truncate">
             AI Architected Solutions
           </h1>
@@ -120,49 +123,54 @@ function MyDesigns() {
         <div className="hidden sm:flex items-center gap-2">
           <ProfileSignInMenu />
           {/* View Toggle */}
-          <div className="flex items-center bg-white dark:bg-neutral-800 border border-gray-200 dark:border-neutral-700 rounded-lg overflow-hidden">
+          <div className="flex items-center bg-white/80 dark:bg-slate-900 border border-teal-200 dark:border-teal-900 rounded-lg overflow-hidden">
             <button
               onClick={() => setViewMode('grid')}
-              className={`p-2 transition-colors ${
+              aria-label="Grid view"
+              aria-pressed={viewMode === 'grid'}
+              className={`p-2 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-teal-500 ${
                 viewMode === 'grid'
-                  ? 'bg-neutral-200 dark:bg-neutral-600 text-neutral-900 dark:text-white'
-                  : 'text-gray-600 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-neutral-700'
+                  ? 'bg-teal-100 dark:bg-teal-900/60 text-teal-900 dark:text-teal-100'
+                  : 'text-slate-600 dark:text-slate-300 hover:bg-sky-50 dark:hover:bg-sky-900/30'
               }`}
               title="Grid View"
             >
-              <Grid3x3 size={18} />
+              <Grid3x3 size={18} aria-hidden="true" />
             </button>
             <button
               onClick={() => setViewMode('list')}
-              className={`p-2 transition-colors ${
+              aria-label="List view"
+              aria-pressed={viewMode === 'list'}
+              className={`p-2 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-teal-500 ${
                 viewMode === 'list'
-                  ? 'bg-neutral-200 dark:bg-neutral-600 text-neutral-900 dark:text-white'
-                  : 'text-gray-600 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-neutral-700'
+                  ? 'bg-teal-100 dark:bg-teal-900/60 text-teal-900 dark:text-teal-100'
+                  : 'text-slate-600 dark:text-slate-300 hover:bg-sky-50 dark:hover:bg-sky-900/30'
               }`}
               title="List View"
             >
-              <List size={18} />
+              <List size={18} aria-hidden="true" />
             </button>
           </div>
-          <button 
-            onClick={() => router.push('/design?id=new')}
-            className="hidden md:flex items-center gap-2 px-4 py-2 bg-neutral-900 hover:bg-neutral-700 dark:bg-neutral-200 dark:hover:bg-white text-white dark:text-neutral-900 font-medium rounded-lg transition-colors"
+          <Link
+            href="/design?id=new"
+            className={`${primaryActionClasses} hidden md:inline-flex px-4 py-2`}
           >
-            <Plus size={18} />
+            <Plus size={18} aria-hidden="true" />
             <span>New Design</span>
-          </button>
+          </Link>
         </div>
         {/* Mobile actions: only menu button and new design */}
         <div className="flex sm:hidden items-center gap-1">
-          <button 
-            onClick={() => router.push('/design?id=new')}
-            className="p-2.5 bg-neutral-900 hover:bg-neutral-700 dark:bg-neutral-200 dark:hover:bg-white text-white dark:text-neutral-900 rounded-lg transition-colors"
+          <Link
+            href="/design?id=new"
+            aria-label="New design"
+            className={`${primaryActionClasses} p-2.5`}
             title="New Design"
           >
-            <Plus size={20} />
-          </button>
+            <Plus size={20} aria-hidden="true" />
+          </Link>
           <button
-            className="ml-1 p-2 rounded-lg hover:bg-gray-100 dark:hover:bg-neutral-700 transition-colors focus:outline-none"
+            className="ml-1 p-2 rounded-lg hover:bg-teal-50 dark:hover:bg-teal-900/40 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-500"
             aria-label="Open menu"
             onClick={() => setMenuOpen(true)}
           >
@@ -189,13 +197,18 @@ function MyDesigns() {
       />
 
       {/* Main Content */}
-      <main className="pt-24 px-8 pb-16">
+      <main className="pt-24 px-4 sm:px-8 pb-16">
         <div className="max-w-7xl mx-auto">
           {/* Stats Bar */}
           <div className="mb-8 flex gap-4">
-            <div className="bg-white dark:bg-neutral-800 px-6 py-4 rounded-xl border border-gray-200 dark:border-neutral-700">
-              <p className="text-sm text-gray-500 dark:text-gray-400">Total Designs</p>
-              <p data-testid="total-design-count" className="text-2xl font-bold text-gray-900 dark:text-gray-100">{designs.length}</p>
+            <div className="flex items-center gap-4 bg-white/90 dark:bg-slate-900/80 px-6 py-4 rounded-xl border border-teal-200/80 dark:border-teal-900 shadow-sm shadow-teal-900/5">
+              <span className="flex h-11 w-11 items-center justify-center rounded-xl bg-teal-100 text-teal-700 dark:bg-teal-500/15 dark:text-teal-300">
+                <Grid3x3 size={22} aria-hidden="true" />
+              </span>
+              <div>
+                <p className="text-sm text-slate-600 dark:text-slate-300">Total Designs</p>
+                <p data-testid="total-design-count" className="text-2xl font-bold tabular-nums text-teal-800 dark:text-teal-200">{designs.length}</p>
+              </div>
             </div>
           </div>
 
@@ -203,7 +216,7 @@ function MyDesigns() {
           {isLoading && (
             <div className="flex items-center justify-center py-20">
               <div className="text-center">
-                <Loader2 className="w-12 h-12 text-neutral-700 dark:text-neutral-300 animate-spin mx-auto mb-4" />
+                <Loader2 className="w-12 h-12 text-teal-600 dark:text-teal-400 animate-spin motion-reduce:animate-none mx-auto mb-4" aria-hidden="true" />
                 <p data-testid="loading-designs" className="text-gray-600 dark:text-gray-400">Loading designs...</p>
               </div>
             </div>
@@ -231,24 +244,24 @@ function MyDesigns() {
                 <div
                   key={design.id}
                   data-testid={`project-card-${design.id}`}
-                  className="bg-white dark:bg-neutral-800 rounded-xl border border-gray-200 dark:border-neutral-700 overflow-hidden hover:shadow-lg transition-all duration-300 group cursor-pointer"
+                  className="bg-white/95 dark:bg-slate-900/90 rounded-xl border border-sky-200/80 dark:border-slate-700 border-t-2 border-t-teal-400 dark:border-t-teal-500 overflow-hidden hover:border-teal-300 dark:hover:border-teal-600 hover:shadow-lg hover:shadow-teal-900/10 transition-shadow duration-200 group"
                 >
                 {/* Thumbnail */}
-                <div className="aspect-square bg-neutral-100 dark:bg-neutral-700 relative overflow-hidden">
+                <div className="aspect-square bg-gradient-to-br from-sky-50 to-teal-100 dark:from-sky-950/60 dark:to-teal-950 relative overflow-hidden">
                   {design.thumbnail ? (
                     <DesignThumbnail
                       src={design.thumbnail}
                       alt={design.name}
                       accessToken={session?.access_token}
-                      className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                      className="w-full h-full object-cover motion-safe:group-hover:scale-105 motion-safe:transition-transform duration-300"
                     />
                   ) : (
                     <div className="w-full h-full flex items-center justify-center">
-                      <ImageIcon size={24} className="text-gray-400 dark:text-gray-600" />
+                      <ImageIcon size={24} className="text-teal-600 dark:text-teal-400" aria-hidden="true" />
                     </div>
                   )}
                   {/* Hover Overlay */}
-                  <div className="absolute inset-0 bg-black/50 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center gap-1">
+                  <div className="absolute inset-0 bg-slate-950/50 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 motion-safe:transition-opacity flex items-center justify-center gap-1">
                     {isPending && deletingId === design.id ? (
                       <Loader2 className="w-6 h-6 text-white animate-spin" />
                     ) : (
@@ -259,20 +272,22 @@ function MyDesigns() {
                             router.push(`/design?id=${design.id}`);
                           }}
                           data-testid={`project-view-edit-control-${design.id}`}
-                          className="p-1.5 bg-white/90 rounded-md hover:bg-white transition-colors"
+                          aria-label={`View ${design.name}`}
+                          className="p-1.5 bg-white/95 text-sky-700 rounded-md hover:bg-sky-100 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
                           disabled={isPending}
                         >
-                          <Eye size={18} className="text-gray-900" />
+                          <Eye size={18} aria-hidden="true" />
                         </button>
                         <button 
                           onClick={(e) => {
                             e.stopPropagation();
                             router.push(`/design?id=${design.id}`);
                           }}
-                          className="p-1.5 bg-white/90 rounded-md hover:bg-white transition-colors"
+                          aria-label={`Edit ${design.name}`}
+                          className="p-1.5 bg-white/95 text-teal-700 rounded-md hover:bg-teal-100 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-400"
                           disabled={isPending}
                         >
-                          <Edit size={18} className="text-gray-900" />
+                          <Edit size={18} aria-hidden="true" />
                         </button>
                         <button 
                           onClick={(e) => {
@@ -280,10 +295,11 @@ function MyDesigns() {
                             handleDeleteDesign(design.id);
                           }}
                           data-testid={`project-delete-button-${design.id}`}
-                          className="p-1.5 bg-white/90 rounded-md hover:bg-white transition-colors"
+                          aria-label={`Delete ${design.name}`}
+                          className="p-1.5 bg-white/95 rounded-md hover:bg-red-50 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-400"
                           disabled={isPending}
                         >
-                          <Trash2 size={18} className="text-red-600" />
+                          <Trash2 size={18} className="text-red-600" aria-hidden="true" />
                         </button>
                       </>
                     )}
@@ -298,11 +314,11 @@ function MyDesigns() {
                   
                   <div className="space-y-0.5 text-[10px] md:text-xs text-gray-500 dark:text-gray-400">
                     <div className="flex items-center gap-1">
-                      <Calendar size={10} />
+                      <Calendar size={10} className="text-sky-600 dark:text-sky-400" aria-hidden="true" />
                       <span className="truncate">{formatDate(design.createdAt)}</span>
                     </div>
                     <div className="flex items-center gap-1">
-                      <Clock size={10} />
+                      <Clock size={10} className="text-amber-600 dark:text-amber-400" aria-hidden="true" />
                       <span className="truncate">{formatDate(design.updatedAt)}</span>
                     </div>
                   </div>
@@ -334,21 +350,21 @@ function MyDesigns() {
                 <div
                   key={design.id}
                   data-testid={`project-card-${design.id}`}
-                  className="bg-white dark:bg-neutral-800 rounded-lg border border-gray-200 dark:border-neutral-700 p-4 hover:shadow-md transition-all duration-300 group cursor-pointer"
+                  className="bg-white/95 dark:bg-slate-900/90 rounded-xl border border-sky-200/80 dark:border-slate-700 border-l-4 border-l-teal-400 dark:border-l-teal-500 p-4 hover:shadow-md hover:shadow-teal-900/10 transition-shadow duration-200 group"
                 >
                   <div className="flex items-center gap-4">
                     {/* Thumbnail */}
-                    <div className="w-20 h-20 rounded-lg bg-neutral-100 dark:bg-neutral-700 overflow-hidden shrink-0">
+                    <div className="w-20 h-20 rounded-lg bg-gradient-to-br from-sky-50 to-teal-100 dark:from-sky-950/60 dark:to-teal-950 overflow-hidden shrink-0">
                       {design.thumbnail ? (
                         <DesignThumbnail
                           src={design.thumbnail}
                           alt={design.name}
                           accessToken={session?.access_token}
-                          className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                          className="w-full h-full object-cover motion-safe:group-hover:scale-105 motion-safe:transition-transform duration-300"
                         />
                       ) : (
                         <div className="w-full h-full flex items-center justify-center">
-                          <ImageIcon size={24} className="text-gray-400 dark:text-gray-600" />
+                          <ImageIcon size={24} className="text-teal-600 dark:text-teal-400" aria-hidden="true" />
                         </div>
                       )}
                     </div>
@@ -360,11 +376,11 @@ function MyDesigns() {
                       </h3>
                       <div className="flex items-center gap-4 text-xs text-gray-600 dark:text-gray-400">
                         <div className="flex items-center gap-1">
-                          <Calendar size={12} />
+                          <Calendar size={12} className="text-sky-600 dark:text-sky-400" aria-hidden="true" />
                           <span>Created: {formatDate(design.createdAt)}</span>
                         </div>
                         <div className="flex items-center gap-1">
-                          <Clock size={12} />
+                          <Clock size={12} className="text-amber-600 dark:text-amber-400" aria-hidden="true" />
                           <span>Updated: {formatDate(design.updatedAt)}</span>
                         </div>
                         {design.data?.status && (
@@ -393,20 +409,22 @@ function MyDesigns() {
                               router.push(`/design?id=${design.id}`);
                             }}
                             data-testid={`project-view-edit-control-${design.id}`}
-                            className="p-2 hover:bg-gray-100 dark:hover:bg-neutral-700 rounded-lg transition-colors"
+                            aria-label={`View ${design.name}`}
+                            className="p-2 text-sky-700 dark:text-sky-300 hover:bg-sky-50 dark:hover:bg-sky-900/40 rounded-lg transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500"
                             disabled={isPending}
                           >
-                            <Eye size={16} className="text-gray-600 dark:text-gray-400" />
+                            <Eye size={16} aria-hidden="true" />
                           </button>
                           <button 
                             onClick={(e) => {
                               e.stopPropagation();
                               router.push(`/design?id=${design.id}`);
                             }}
-                            className="p-2 hover:bg-gray-100 dark:hover:bg-neutral-700 rounded-lg transition-colors"
+                            aria-label={`Edit ${design.name}`}
+                            className="p-2 text-teal-700 dark:text-teal-300 hover:bg-teal-50 dark:hover:bg-teal-900/40 rounded-lg transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-500"
                             disabled={isPending}
                           >
-                            <Edit size={16} className="text-gray-600 dark:text-gray-400" />
+                            <Edit size={16} aria-hidden="true" />
                           </button>
                           <button 
                             onClick={(e) => {
@@ -414,10 +432,11 @@ function MyDesigns() {
                               handleDeleteDesign(design.id);
                             }}
                             data-testid={`project-delete-button-${design.id}`}
-                            className="p-2 hover:bg-gray-100 dark:hover:bg-neutral-700 rounded-lg transition-colors"
+                            aria-label={`Delete ${design.name}`}
+                            className="p-2 hover:bg-red-50 dark:hover:bg-red-950/50 rounded-lg transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-500"
                             disabled={isPending}
                           >
-                            <Trash2 size={16} className="text-red-600 dark:text-red-400" />
+                            <Trash2 size={16} className="text-red-600 dark:text-red-400" aria-hidden="true" />
                           </button>
                         </>
                       )}
@@ -431,8 +450,8 @@ function MyDesigns() {
           {/* Empty State */}
           {!isLoading && !error && designs.length === 0 && (
             <div className="text-center py-20">
-              <div className="w-20 h-20 bg-neutral-100 dark:bg-neutral-700 rounded-full flex items-center justify-center mx-auto mb-6">
-                <Plus size={32} className="text-neutral-700 dark:text-neutral-200" />
+              <div className="w-20 h-20 bg-teal-100 dark:bg-teal-900/50 rounded-full flex items-center justify-center mx-auto mb-6">
+                <Plus size={32} className="text-teal-700 dark:text-teal-300" aria-hidden="true" />
               </div>
               <h3 className="text-xl font-bold text-gray-800 dark:text-gray-100 mb-2">
                 No designs yet
@@ -440,13 +459,13 @@ function MyDesigns() {
               <p className="text-gray-600 dark:text-gray-400 mb-6">
                 Create your first design to get started
               </p>
-              <button 
-                onClick={() => router.push('/design?id=new')}
-                className="inline-flex items-center gap-2 px-6 py-3 bg-neutral-900 hover:bg-neutral-700 dark:bg-neutral-200 dark:hover:bg-white text-white dark:text-neutral-900 font-medium rounded-lg transition-colors"
+              <Link
+                href="/design?id=new"
+                className={`${primaryActionClasses} px-6 py-3`}
               >
-                <Plus size={18} />
+                <Plus size={18} aria-hidden="true" />
                 Create Project
-              </button>
+              </Link>
             </div>
           )}
 
