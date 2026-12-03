@@ -247,7 +247,7 @@ function MyDesigns() {
                   className="bg-white/95 dark:bg-slate-900/90 rounded-xl border border-sky-200/80 dark:border-slate-700 border-t-2 border-t-teal-400 dark:border-t-teal-500 overflow-hidden hover:border-teal-300 dark:hover:border-teal-600 hover:shadow-lg hover:shadow-teal-900/10 transition-shadow duration-200 group"
                 >
                 {/* Thumbnail */}
-                <div className="aspect-square bg-gradient-to-br from-sky-50 to-teal-100 dark:from-sky-950/60 dark:to-teal-950 relative overflow-hidden">
+                <div className="aspect-square bg-sky-50 dark:bg-neutral-900 relative overflow-hidden">
                   {design.thumbnail ? (
                     <DesignThumbnail
                       src={design.thumbnail}
@@ -354,7 +354,7 @@ function MyDesigns() {
                 >
                   <div className="flex items-center gap-4">
                     {/* Thumbnail */}
-                    <div className="w-20 h-20 rounded-lg bg-gradient-to-br from-sky-50 to-teal-100 dark:from-sky-950/60 dark:to-teal-950 overflow-hidden shrink-0">
+                    <div className="w-20 h-20 rounded-lg bg-sky-50 dark:bg-neutral-900 overflow-hidden shrink-0">
                       {design.thumbnail ? (
                         <DesignThumbnail
                           src={design.thumbnail}
