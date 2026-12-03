@@ -103,7 +103,7 @@ function MyDesigns() {
   return (
     <>
       <ChatSidebar />
-      <div className="min-h-screen bg-gradient-to-br from-sky-50 via-slate-50 to-teal-50 dark:from-slate-950 dark:via-slate-900 dark:to-teal-950">
+      <div className="min-h-screen bg-neutral-50 dark:bg-neutral-900">
       {/* Header */}
       <header className="fixed top-0 left-0 right-0 h-16 bg-white/90 dark:bg-slate-900/90 backdrop-blur-md border-b border-sky-200/70 dark:border-teal-900/60 z-50 flex items-center justify-between px-4 sm:px-8 shadow-sm shadow-sky-900/5">
         <div className="flex items-center gap-2 sm:gap-4 min-w-0">
