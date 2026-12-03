@@ -410,9 +410,6 @@ const ChatSidebar: React.FC<{ sourceDesignId?: string }> = ({ sourceDesignId }) 
               />
               <span>Use local Qwen for Chat</span>
             </label>
-            <p className="mt-2 text-xs text-gray-500 dark:text-gray-400">
-              Generate Design always uses local Qwen, with no automatic cloud or template fallback.
-            </p>
             <button
               onClick={() => setIsInfoExpanded(!isInfoExpanded)}
               aria-expanded={isInfoExpanded}
@@ -710,9 +707,6 @@ const ChatSidebar: React.FC<{ sourceDesignId?: string }> = ({ sourceDesignId }) 
                 </button>
               </div>
             </form>
-            <p className="text-xs text-gray-400 dark:text-gray-500 mt-2">
-              Use + or drop an image or PDF onto the message box (10 MiB, up to 4 PDF pages) • Press Enter for chat • Attachments use local Qwen
-            </p>
           </div>
         )}
       </div>
