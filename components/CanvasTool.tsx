@@ -16,7 +16,8 @@ import { uploadThumbnail } from '../app/actions/uploadThumbnail';
 import { generateThumbnailFromStage } from '../lib/thumbnailGenerator';
 
 import { useEffect } from 'react';
-import { getDesignCache, setDesignCache, clearDesignCache } from '../lib/localCache';
+import { getDesignCache, getDesignCacheKey, setDesignCache, clearDesignCache } from '../lib/localCache';
+import { loadCanvasDesign } from '../lib/designCanvasLoad';
 import { canvasReducer, CanvasState } from '../lib/canvasReducer';
 import { createDesign } from '@/app/actions/createDesign';
 import { transformFromBackendSchema, transformToBackendSchema } from '../lib/schemaTransform';
@@ -26,19 +27,6 @@ interface CanvasToolProps {
   designId?: string | null;
   onTitleChange?: (title: string) => void;
   refreshCanvas?: number;
-}
-
-// Define a type for the design data used in CanvasTool
-interface CanvasDesign {
-  id?: string;
-  name: string;
-  description: string;
-  thumbnail: string | null;
-  objects: CanvasObject[];
-  connections: Connection[];
-  designGroups?: any[];
-  x?: number;
-  y?: number;
 }
 
 const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, refreshCanvas }) => {
@@ -67,7 +55,11 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, refres
   });
 
   // Key for localStorage cache
-  const localCacheKey = designId ? `design-cache-${designId}` : 'design-cache-new';
+  const localCacheKey = getDesignCacheKey(designId, session?.user.id);
+  const [loadedCacheKey, setLoadedCacheKey] = useState<string | null>(null);
+  const canvasIdentity = useRef(localCacheKey);
+  canvasIdentity.current = localCacheKey;
+  const canvasReady = !authLoading && !loading && loadedCacheKey === localCacheKey && !loadError;
 
   const [activeName, setActiveName] = useState<string | null>(null);
   const [activeGroupId, setActiveGroupId] = useState<string | null>(null);
@@ -112,57 +104,54 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, refres
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [activeName, activeGroupId, activeConnectionIndex]);
 
-  // Fetch design data if designId is provided, with localStorage cache restore
   useEffect(() => {
     if (authLoading) return;
-    // Try to restore from localCache utility first, but skip if refresh is needed
-    if (!refreshCanvas || refreshCanvas === 0) {
+    let current = true;
+    setLoading(true);
+    setLoadError(null);
+    setLoadedCacheKey(null);
+    setSaving(false);
+    setSaveSuccess(false);
+    setActiveName(null);
+    setActiveGroupId(null);
+    setActiveConnectionIndex(null);
+    setGroupDragState(null);
+    dispatch({ type: 'RESET' });
+    onTitleChange?.('');
+    if (!designId || designId === 'new') {
       const cached = getDesignCache<CanvasState>(localCacheKey);
-      if (cached) {
-        dispatch({ type: 'SET_STATE', payload: cached });
-        if (onTitleChange) onTitleChange(cached.name);
-        return; // Skip fetching from server if cache exists and no refresh is needed
-      }
-    }
-    if (designId && designId !== 'new') {
-      setLoading(true);
-      setLoadError(null);
-      getDesign(designId, session?.access_token)
+      if (cached) dispatch({ type: 'SET_STATE', payload: cached });
+      setLoadedCacheKey(localCacheKey);
+      setLoading(false);
+    } else {
+      loadCanvasDesign(localCacheKey, () => getDesign(designId, session?.access_token), !refreshCanvas)
         .then((result) => {
+          if (!current) return;
           if (result.success && result.data) {
-            // Use schema transformation utility
-            const { objects, connections, designGroups } = transformFromBackendSchema(result.data);
-            
-            const newDesignData: CanvasDesign = {
-              id: result.data.id,
-              name: result.data.name || '',
-              description: result.data.description || '',
-              thumbnail: result.data.thumbnail || null,
-              objects,
-              connections,
-              designGroups,
-              x: result.data.data?.x || 0,
-              y: result.data.data?.y || 0,
-            };
-            dispatch({ type: 'SET_STATE', payload: newDesignData });
-            if (onTitleChange) onTitleChange(newDesignData.name);
+            dispatch({ type: 'SET_STATE', payload: result.data });
           } else {
             setLoadError(result.error || 'Failed to load design');
           }
         })
-        .catch((e) => setLoadError(e?.message || 'Unknown error'))
-        .finally(() => setLoading(false));
+        .catch(() => { if (current) setLoadError('Failed to load design. Sign in if this is a private draft.'); })
+        .finally(() => {
+          if (!current) return;
+          setLoadedCacheKey(localCacheKey);
+          setLoading(false);
+        });
     }
-  }, [designId, authLoading, session?.access_token, onTitleChange, refreshCanvas]);
+    return () => { current = false; };
+  }, [designId, localCacheKey, authLoading, session?.access_token, onTitleChange, refreshCanvas]);
 
   // Sync cache and onTitleChange on every canvasState change
   useEffect(() => {
+    if (authLoading || loadedCacheKey !== localCacheKey) return;
     if (onTitleChange) onTitleChange(canvasState.name);
     // Only cache if canvas has objects or connections
     if ((canvasState.objects && canvasState.objects.length > 0) || (canvasState.connections && canvasState.connections.length > 0)) {
       setDesignCache(localCacheKey, canvasState);
     }
-  }, [canvasState, onTitleChange]);
+  }, [canvasState, onTitleChange, authLoading, loadedCacheKey, localCacheKey]);
 
   // Save handler      
   const handleSave = async () => {
@@ -180,6 +169,7 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, refres
     setSaveSuccess(false);
     const id = designId || canvasState.id;
     const accessToken = session?.access_token;
+    const isCurrentSave = () => canvasIdentity.current === localCacheKey;
     
     try {
       // Step 1: First, create or update the design to get an ID (if needed)
@@ -201,6 +191,7 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, refres
       
       if (!id || id === 'new') {
         result = await createDesign({ ...payload }, accessToken);
+        if (!isCurrentSave()) return;
         if (result.success && result.id) {
           newId = result.id;
           // Update the URL to use the new id
@@ -214,6 +205,7 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, refres
         }
       } else {
         result = await saveDesign({ ...payload }, id, accessToken);
+        if (!isCurrentSave()) return;
       }
       
       if (!result.success){
@@ -231,6 +223,7 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, refres
             height: 300,
             quality: 0.8,
           });
+          if (!isCurrentSave()) return;
           
           // Convert blob to base64
           const reader = new FileReader();
@@ -241,9 +234,11 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, refres
           });
           
           const base64Data = await base64Promise;
+          if (!isCurrentSave()) return;
           
           // Upload thumbnail to backend
           const uploadResult = await uploadThumbnail(newId, base64Data, accessToken);
+          if (!isCurrentSave()) return;
           
           if (uploadResult.success && uploadResult.url) {
             // Update local state with new thumbnail URL
@@ -255,6 +250,7 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, refres
             console.error('Thumbnail upload failed:', uploadResult.error);
           }
         } catch (thumbnailError) {
+          if (!isCurrentSave()) return;
           // Design saved but thumbnail generation failed - still consider it a success
           console.error('Failed to generate/upload thumbnail:', thumbnailError);
           toast.success('Design saved! (Thumbnail generation failed)');
@@ -272,6 +268,7 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, refres
         clearDesignCache(localCacheKey);
       }
     } catch (e) {
+      if (!isCurrentSave()) return;
       setSaving(false);
       setSaveSuccess(false);
       toast.error('Failed to save design');
@@ -775,6 +772,7 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, refres
 
 // Update stage dimensions on container resize
   React.useEffect(() => {
+    if (!canvasReady) return;
     const updateDimensions = () => {
       if (containerRef.current) {
         const width = containerRef.current.offsetWidth;
@@ -794,7 +792,7 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, refres
       window.removeEventListener('resize', updateDimensions);
       clearTimeout(timeoutId);
     };
-  }, [mobilePanelExpanded]);
+  }, [mobilePanelExpanded, canvasReady]);
 
   // Get distance between two touch points
   const getDistance = (p1: { x: number; y: number }, p2: { x: number; y: number }) => {
@@ -920,7 +918,7 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, refres
     dispatch({ type: 'UPDATE_STAGE', payload: { x: 0, y: 0 } });
   };
 
-  if (loading) {
+  if (authLoading || loading || loadedCacheKey !== localCacheKey) {
     return (
       <div className="flex items-center justify-center h-full">
         <span className="text-gray-500">Loading design...</span>

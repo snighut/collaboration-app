@@ -2,12 +2,17 @@
 
 import React, { useState, useRef, useEffect } from 'react';
 import { Send, Loader2, Bot, X, Sparkles, ExternalLink, Plus, FileImage, FileText } from 'lucide-react';
-import { askMistral, generateDesign } from '../app/actions/chat';
+import { askMistral } from '../app/actions/chat';
 import { useRouter } from 'next/navigation';
 import { useAuth } from './AuthProvider';
 import { readChatStream } from '../lib/chatStream';
 import { answerChatAttachment, MAX_ATTACHMENT_PROMPT_LENGTH, validateChatAttachmentSelection } from '../lib/chatAttachments';
 import { prepareChatHistory } from '../lib/chatHistory';
+import {
+  DEFAULT_GENERATION_OPTIONS, DesignGenerationError, createDesignGenerationCancellation, generateDesignStream, generationMeetsQuality,
+  isDesignId, persistSavedDraft, prepareDesignHistory, recoverSavedDraft,
+  type DesignGenerationProgress, type DesignGenerationResult, type GenerationStopState, type SavedDesignDraft,
+} from '../lib/designGeneration';
 
 interface Message {
   id: string;
@@ -17,20 +22,15 @@ interface Message {
   attachmentName?: string;
   includeInContext?: boolean;
   designId?: string;
-  reasoning?: string[];
-  validationDetails?: {
-    thresholdMet?: boolean;
-    validationScore?: number;
-    missingRequirements?: string[];
-  };
-  metadata?: {
-    componentsCount?: number;
-    connectionsCount?: number;
-    processingTimeMs?: number;
-  };
+  generationResult?: DesignGenerationResult;
 }
 
-const ChatSidebar: React.FC = () => {
+const PHASE_LABELS: Record<DesignGenerationProgress['phase'], string> = {
+  preparing: 'Preparing requirements', planning: 'Planning architecture', designing: 'Creating draft',
+  validating: 'Checking requirements', refining: 'Refining saved draft', saving: 'Saving draft',
+};
+
+const ChatSidebar: React.FC<{ sourceDesignId?: string }> = ({ sourceDesignId }) => {
   const router = useRouter();
   const { session } = useAuth();
   const [isExpanded, setIsExpanded] = useState(false);
@@ -44,6 +44,14 @@ const ChatSidebar: React.FC = () => {
   const [contextNotice, setContextNotice] = useState('');
   const [isInfoExpanded, setIsInfoExpanded] = useState(false);
   const [useQwen, setUseQwen] = useState(true);
+  const [refinementSourceId, setRefinementSourceId] = useState<string | null>(null);
+  const refineAsNewDraft = isDesignId(sourceDesignId) && refinementSourceId === sourceDesignId;
+  const [generationProgress, setGenerationProgress] = useState<DesignGenerationProgress | null>(null);
+  const [generationNotice, setGenerationNotice] = useState('');
+  const [lastSavedDraft, setLastSavedDraft] = useState<SavedDesignDraft | null>(null);
+  const [generationStopState, setGenerationStopState] = useState<GenerationStopState>('idle');
+  const generationAbort = useRef<AbortController | null>(null);
+  const generationCancellation = useRef<ReturnType<typeof createDesignGenerationCancellation> | null>(null);
   // For streaming completion
   const [streamingCompletion, setStreamingCompletion] = useState('');
   const messagesEndRef = useRef<HTMLDivElement>(null);
@@ -54,6 +62,8 @@ const ChatSidebar: React.FC = () => {
   const isBusy = isLoading || isGeneratingDesign;
 
   const resetConversation = React.useCallback(() => {
+    generationAbort.current?.abort();
+    generationCancellation.current?.finish();
     conversationVersion.current += 1;
     setMessages([]);
     setInputValue('');
@@ -64,8 +74,23 @@ const ChatSidebar: React.FC = () => {
     setIsDraggingAttachment(false);
     setIsLoading(false);
     setIsGeneratingDesign(false);
+    setGenerationProgress(null);
+    setGenerationNotice('');
+    setGenerationStopState('idle');
     if (fileInputRef.current) fileInputRef.current.value = '';
   }, []);
+
+  useEffect(() => () => {
+    conversationVersion.current += 1;
+    generationAbort.current?.abort();
+    generationCancellation.current?.finish();
+  }, []);
+  useEffect(() => { setRefinementSourceId(null); }, [sourceDesignId]);
+  useEffect(() => {
+    try {
+      setLastSavedDraft(session?.user.id ? recoverSavedDraft(window.sessionStorage, session.user.id) : null);
+    } catch { setLastSavedDraft(null); }
+  }, [session?.user.id]);
 
   const scrollToBottom = () => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -85,6 +110,7 @@ const ChatSidebar: React.FC = () => {
     const owner = session?.user.id ?? null;
     if (contextOwner.current !== owner) {
       contextOwner.current = owner;
+      setLastSavedDraft(null);
       resetConversation();
     }
   }, [session?.user.id, resetConversation]);
@@ -234,60 +260,99 @@ const ChatSidebar: React.FC = () => {
     }
   };
 
-  // Handle design generation with AI agent
   const handleGenerateDesign = async () => {
     if (!inputValue.trim() || isBusy || attachment) return;
+    if (!session?.access_token) {
+      setGenerationNotice('Sign in to generate and save a design draft. Your request has been kept.');
+      return;
+    }
+    const query = inputValue.trim();
+    if (query.length > 2000) {
+      setGenerationNotice('Design requests must be at most 2,000 characters. Shorten this request or discuss requirements in Chat first.');
+      return;
+    }
+    const context = prepareDesignHistory(messages.filter(message => message.includeInContext)
+      .map(({ role, content }) => ({ role, content })));
     const version = conversationVersion.current;
-
+    const controller = new AbortController();
+    generationAbort.current = controller;
+    const isCurrent = () => conversationVersion.current === version;
+    const cancellation = createDesignGenerationCancellation(session.access_token, {
+      signal: controller.signal,
+      onStateChange: state => { if (isCurrent()) setGenerationStopState(state); },
+      onError: message => { if (isCurrent()) setGenerationNotice(message); },
+    });
+    generationCancellation.current = cancellation;
+    let currentDraft: SavedDesignDraft | null = null;
+    const rememberDraft = (draft: SavedDesignDraft) => {
+      if (!isCurrent()) return;
+      currentDraft = draft;
+      setLastSavedDraft(draft);
+      try { persistSavedDraft(window.sessionStorage, session.user.id, draft); } catch { /* Storage may be disabled. */ }
+    };
     const userMessage: Message = {
       id: Date.now().toString(),
       role: 'user',
-      content: inputValue.trim(),
+      content: query,
       timestamp: new Date(),
     };
-
     setMessages(prev => [...prev, userMessage]);
-    setInputValue('');
     setIsGeneratingDesign(true);
-
+    setGenerationNotice('');
+    setGenerationStopState('idle');
+    setGenerationProgress({ phase: 'preparing' });
+    setContextNotice(context.droppedMessages
+      ? 'Earlier conversation messages were omitted from generation to fit the context limits. They remain visible above.'
+      : '');
     try {
-      const accessToken = session?.access_token;
-      const result = await generateDesign(userMessage.content, accessToken);
-      if (conversationVersion.current !== version) return;
-
-      if (result.success && result.data) {
-        const assistantMessage: Message = {
-          id: (Date.now() + 1).toString(),
-          role: 'assistant',
-          content: `🎨 Design generated successfully!\n\n**Design ID:** ${result.data.designId}\n**Name:** ${result.data.name}\n\n**Reasoning Steps:**\n${result.data.reasoning.map((step: string, idx: number) => `${idx + 1}. ${step}`).join('\n')}\n\n**Metadata:**\n- Components: ${result.data.metadata.componentsCount || 0}\n- Connections: ${result.data.metadata.connectionsCount || 0}\n- Processing time: ${result.data.metadata.processingTimeMs || 0}ms`,
-          timestamp: new Date(),
-          designId: result.data.designId,
-          reasoning: result.data.reasoning,
-          validationDetails: result.data.validationDetails || undefined,
-          metadata: result.data.metadata,
-        };
-        setMessages(prev => [...prev, assistantMessage]);
-      } else {
-        const errorMessage: Message = {
-          id: (Date.now() + 1).toString(),
-          role: 'assistant',
-          content: `❌ Failed to generate design: ${result.error || 'Unknown error'}`,
-          timestamp: new Date(),
-        };
-        setMessages(prev => [...prev, errorMessage]);
-      }
+      const result = await generateDesignStream({
+        query, history: context.history,
+        ...(refineAsNewDraft && isDesignId(sourceDesignId) ? { designId: sourceDesignId } : {}),
+        options: DEFAULT_GENERATION_OPTIONS,
+      }, session.access_token, {
+        signal: controller.signal,
+        onProgress: progress => {
+          if (!isCurrent()) return;
+          cancellation.onProgress(progress);
+          setGenerationProgress(progress);
+        },
+        onDraft: rememberDraft,
+      });
+      if (!isCurrent()) return;
+      rememberDraft({ designId: result.designId, name: result.name, ...result.metadata });
+      setGenerationNotice(cancellation.isStopRequested()
+        ? 'Generation finished before the stop took effect. The saved draft is available for review.' : '');
+      setInputValue('');
+      setMessages(prev => [
+        ...prev,
+        {
+          id: `${Date.now()}-design`, role: 'assistant', timestamp: new Date(),
+          content: generationMeetsQuality(result)
+            ? `Saved draft: ${result.name}\nValidation criteria met. Review the design before use.`
+            : `Incomplete saved draft: ${result.name}\nValidation criteria were not all met. Review the issues below before use.`,
+          designId: result.designId, generationResult: result,
+          // Generated reports and reasoning are never fed back as conversation instructions.
+          includeInContext: false,
+        },
+      ]);
     } catch (error) {
-      if (conversationVersion.current !== version) return;
-      console.error('Error generating design:', error);
-      const errorMessage: Message = {
-        id: (Date.now() + 1).toString(),
-        role: 'assistant',
-        content: '❌ An error occurred while generating the design. Please try again.',
-        timestamp: new Date(),
-      };
-      setMessages(prev => [...prev, errorMessage]);
+      if (!isCurrent()) return;
+      if (error instanceof DesignGenerationError && error.designId && currentDraft?.designId !== error.designId) {
+        rememberDraft({ designId: error.designId, name: 'Saved draft (review required)', componentsCount: 0, connectionsCount: 0 });
+      }
+      setGenerationNotice(controller.signal.aborted
+        ? 'Generation stopped by you. Your request and any saved draft have been kept.'
+        : error instanceof DesignGenerationError ? error.message
+          : 'Generation failed. Your request and any saved draft have been kept.');
     } finally {
-      if (conversationVersion.current === version) setIsGeneratingDesign(false);
+      cancellation.finish();
+      if (isCurrent()) {
+        setIsGeneratingDesign(false);
+        setGenerationProgress(null);
+        setGenerationStopState('idle');
+      }
+      if (generationAbort.current === controller) generationAbort.current = null;
+      if (generationCancellation.current === cancellation) generationCancellation.current = null;
     }
   };
 
@@ -340,8 +405,11 @@ const ChatSidebar: React.FC = () => {
                 onChange={(event) => setUseQwen(event.target.checked)}
                 className="h-4 w-4 rounded border-gray-300 text-blue-600 focus:ring-blue-500"
               />
-              <span>Use local Qwen model</span>
+              <span>Use local Qwen for Chat</span>
             </label>
+            <p className="mt-2 text-xs text-gray-500 dark:text-gray-400">
+              Generate Design always uses local Qwen, with no automatic cloud or template fallback.
+            </p>
             <button
               onClick={() => setIsInfoExpanded(!isInfoExpanded)}
               className="mt-3 text-xs text-blue-600 dark:text-blue-400 hover:text-blue-700 dark:hover:text-blue-300 flex items-center gap-1 transition-colors"
@@ -358,7 +426,7 @@ const ChatSidebar: React.FC = () => {
                 </div>
                 <div className="mt-2 p-3 bg-neutral-50 dark:bg-neutral-800 border border-neutral-200 dark:border-neutral-700 rounded-lg">
                   <p className="text-xs text-gray-700 dark:text-gray-300 leading-relaxed">
-                    <span className="font-semibold text-neutral-900 dark:text-neutral-100">Generate Design</span> triggers a <span className="font-semibold">LangChain</span> call <span className="italic text-gray-500 dark:text-gray-400">(Requires login — this is a secure API.)</span>
+                    <span className="font-semibold text-neutral-900 dark:text-neutral-100">Generate Design</span> uses recent conversation requirements to save a new draft and check it against validation criteria. Requires sign-in. Validation is not a guarantee of production readiness.
                   </p>
                 </div>
                 <div className="mt-2 p-3 bg-neutral-50 dark:bg-neutral-800 border border-neutral-200 dark:border-neutral-700 rounded-lg">
@@ -414,26 +482,22 @@ const ChatSidebar: React.FC = () => {
                           <span>{streamingCompletion}</span>
                         )}
                       </p>
-                      {message.role === 'assistant' && message.validationDetails && (
+                      {message.role === 'assistant' && message.generationResult && (
                         <div className="mt-3 rounded-lg border border-gray-200 dark:border-neutral-600 bg-white/70 dark:bg-neutral-800/70 p-2.5">
                           <div className="text-xs text-gray-700 dark:text-gray-300 space-y-1">
-                            {typeof message.validationDetails.thresholdMet === 'boolean' && (
-                              <p>
-                                <span className="font-semibold">Threshold Met:</span>{' '}
-                                {message.validationDetails.thresholdMet ? 'Yes' : 'No'}
-                              </p>
-                            )}
-                            {typeof message.validationDetails.validationScore === 'number' && (
-                              <p>
-                                <span className="font-semibold">Validation Score:</span>{' '}
-                                {message.validationDetails.validationScore}
-                              </p>
-                            )}
-                            {!!message.validationDetails.missingRequirements?.length && (
-                              <p>
-                                <span className="font-semibold">Missing Requirements:</span>{' '}
-                                {message.validationDetails.missingRequirements.slice(0, 3).join(', ')}
-                              </p>
+                            <p>Validation: {generationMeetsQuality(message.generationResult) ? 'Criteria met — review required' : 'Incomplete — review required'}</p>
+                            <p>Score: {message.generationResult.validationDetails.score} / 100 · Threshold: {message.generationResult.metadata.validationThreshold}</p>
+                            <p>Checks passed: {message.generationResult.validationDetails.passed ? 'Yes' : 'No'} · Threshold met: {message.generationResult.metadata.thresholdMet ? 'Yes' : 'No'}</p>
+                            <p>Components: {message.generationResult.metadata.componentsCount} · Connections: {message.generationResult.metadata.connectionsCount}</p>
+                            {(['missingRequirements', 'gaps', 'recommendations'] as const).map(key =>
+                              message.generationResult!.validationDetails[key].length > 0 && (
+                                <div key={key}>
+                                  <p className="font-semibold">{key === 'missingRequirements' ? 'Missing requirements' : key === 'gaps' ? 'Gaps' : 'Recommendations'}:</p>
+                                  <ul className="list-disc pl-4">
+                                    {message.generationResult!.validationDetails[key].map((item, index) => <li key={index}>{item}</li>)}
+                                  </ul>
+                                </div>
+                              ),
                             )}
                           </div>
                         </div>
@@ -445,7 +509,7 @@ const ChatSidebar: React.FC = () => {
                           className="mt-3 w-full flex items-center justify-center gap-2 px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white text-sm font-medium rounded-lg transition-colors"
                         >
                           <Sparkles size={16} />
-                          <span>View Design</span>
+                          <span>Open draft</span>
                           <ExternalLink size={16} />
                         </button>
                       )}
@@ -477,8 +541,11 @@ const ChatSidebar: React.FC = () => {
                     <div className="bg-gray-100 dark:bg-neutral-700 rounded-2xl px-4 py-3 flex items-center gap-2">
                       <Loader2 className="text-gray-500 dark:text-gray-400 animate-spin" size={20} />
                       {isGeneratingDesign && (
-                        <span className="text-sm text-gray-600 dark:text-gray-300">
-                          Generating design...
+                        <span role="status" className="text-sm text-gray-600 dark:text-gray-300">
+                          {generationStopState !== 'idle' ? 'Stopping — waiting for any pending save to finish'
+                            : generationProgress ? PHASE_LABELS[generationProgress.phase] : 'Preparing requirements'}…
+                          {generationProgress?.attempt !== undefined && ` Attempt ${generationProgress.attempt}${generationProgress.totalAttempts !== undefined ? ` of ${generationProgress.totalAttempts}` : ''}`}
+                          {generationProgress?.score !== undefined && ` · Score ${generationProgress.score}/100`}
                         </span>
                       )}
                       {isLoading && attachment && (
@@ -544,7 +611,45 @@ const ChatSidebar: React.FC = () => {
               {attachment && (
                 <p className="text-xs text-gray-500 dark:text-gray-400">
                   This file stays available for follow-up questions until removed or replaced. New chat clears all context.
+                  {' '}Generate Design does not upload files. Use Chat to extract requirements first, then remove the attachment to generate from the conversation.
                 </p>
+              )}
+              {isDesignId(sourceDesignId) && (
+                <label className="flex items-start gap-2 text-xs text-gray-700 dark:text-gray-300">
+                  <input type="checkbox" checked={refineAsNewDraft} disabled={isBusy}
+                    onChange={event => setRefinementSourceId(event.target.checked ? sourceDesignId! : null)} className="mt-0.5" />
+                  <span>Refine as new draft — copy the current saved design; keep the original unchanged. Unsaved canvas edits are not included. Uncheck to create an unrelated new draft.</span>
+                </label>
+              )}
+              {!session?.access_token && (
+                <p className="text-xs text-amber-700 dark:text-amber-300">
+                  <a href="/login" className="underline">Sign in</a> to generate saved drafts. Chat remains available.
+                </p>
+              )}
+              {generationNotice && <p role="status" className="text-xs text-amber-700 dark:text-amber-300">{generationNotice}</p>}
+              {lastSavedDraft && (
+                <div className="rounded-lg border border-gray-200 dark:border-neutral-600 p-2 text-xs text-gray-700 dark:text-gray-300">
+                  <p>Last saved draft (review required): {lastSavedDraft.name}</p>
+                  <a className="text-blue-600 dark:text-blue-400 underline" href={`/design?id=${lastSavedDraft.designId}`}>Open draft</a>
+                  <p>Kept even if generation stops or disconnects. Available again in this tab after reload.</p>
+                </div>
+              )}
+              {isGeneratingDesign && (
+                <>
+                  <button type="button" onClick={() => {
+                    setGenerationNotice('');
+                    generationCancellation.current?.requestStop();
+                  }} disabled={generationStopState !== 'idle'}
+                    className="rounded-lg border border-gray-300 px-3 py-2 text-sm text-gray-700 dark:text-gray-200 disabled:opacity-50">
+                    {generationStopState === 'idle' ? 'Stop generation' : 'Stopping…'}
+                  </button>
+                  {generationStopState !== 'idle' && (
+                    <p role="status" className="text-xs text-amber-700 dark:text-amber-300">
+                      {generationStopState === 'queued' ? 'Waiting for the run ID to send your stop request. ' : ''}
+                      Keeping the connection open until the server confirms the result, so any saved draft can be recovered.
+                    </p>
+                  )}
+                </>
               )}
               {contextNotice && <p role="status" className="text-xs text-amber-700 dark:text-amber-300">{contextNotice}</p>}
               {attachmentError && <p role="alert" className="text-xs text-red-600 dark:text-red-400">{attachmentError}</p>}
@@ -594,7 +699,7 @@ const ChatSidebar: React.FC = () => {
                   className="w-full flex items-center justify-center gap-1 px-3 md:px-4 py-2 bg-neutral-900 hover:bg-neutral-700 dark:bg-neutral-200 dark:hover:bg-white text-white dark:text-neutral-900 text-sm font-medium rounded-xl transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
                 >
                   <Sparkles size={18} />
-                  <span>Generate Design</span>
+                  <span>{refineAsNewDraft && isDesignId(sourceDesignId) ? 'Refine as new draft' : 'Generate Design'}</span>
                 </button>
               </div>
             </form>

@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { useRouter } from 'next/navigation';
+import Link from 'next/link';
 import Timeline from './components/Timeline';
 import AchievementSection from './components/AchievementSection';
 import ChatSidebar from './components/ChatSidebar';
@@ -9,7 +9,6 @@ import { YEARS, INITIAL_ACHIEVEMENTS } from './constants';
 import { Sparkles, Layout, Moon, Sun, Github, Linkedin, Mail, TrendingUp } from 'lucide-react';
 
 const App: React.FC = () => {
-  const router = useRouter();
   // Initialize with 2026 as the top-most year
   const [activeYear, setActiveYear] = useState<number>(2026);
   const [isDarkMode, setIsDarkMode] = useState<boolean>(true);
@@ -131,71 +130,71 @@ const App: React.FC = () => {
           ))}
           
           {/* Projects Section */}
-          <div id="creative-hub-trigger" className="py-8 border-t border-gray-100 dark:border-neutral-800 scroll-mt-24">
+          <section id="creative-hub-trigger" aria-labelledby="featured-projects-heading" className="rounded-3xl border border-violet-200 bg-gradient-to-br from-indigo-50 via-fuchsia-50 to-sky-50 p-6 dark:border-violet-800/70 dark:from-indigo-950/60 dark:via-fuchsia-950/40 dark:to-sky-950/50 md:p-8 scroll-mt-24">
             {/* Section Header */}
             <div className="text-center mb-8">
-              <h2 className="text-4xl font-black text-gray-800 dark:text-gray-100 mb-2">Featured Projects</h2>
+              <h2 id="featured-projects-heading" className="text-3xl sm:text-4xl font-black text-violet-900 dark:text-violet-100 mb-2 text-balance">Featured Projects</h2>
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+            <div className="grid grid-cols-1 xl:grid-cols-3 gap-6">
               {/* Creative Prompt to Design App */}
-              <div className="bg-white dark:bg-neutral-800 p-6 rounded-3xl shadow-xl border border-gray-100 dark:border-neutral-700 w-full">
-              <div className="w-12 h-12 bg-neutral-100 dark:bg-neutral-700 rounded-2xl flex items-center justify-center mx-auto mb-4">
-                <Sparkles className="text-neutral-700 dark:text-neutral-200" size={28} />
+              <div className="flex flex-col bg-gradient-to-br from-indigo-700 via-violet-700 to-fuchsia-800 p-6 rounded-3xl shadow-xl shadow-violet-900/20 border border-violet-400/30 w-full">
+              <div className="w-12 h-12 bg-white/10 ring-1 ring-white/25 rounded-2xl flex items-center justify-center mx-auto mb-4">
+                <Sparkles className="text-white" size={28} aria-hidden="true" />
               </div>
-              <h3 className="text-xl font-bold text-gray-800 dark:text-gray-100 mb-3 text-center">Creative Prompt to Visual Design App</h3>
-              <p className="text-gray-600 dark:text-gray-400 mb-6 leading-relaxed text-center">
+              <h3 className="text-xl font-bold text-white mb-3 text-center">Creative Prompt to Visual Design App</h3>
+              <p className="text-white mb-6 leading-relaxed text-center">
                 An experimental prompt-to-diagram orchestration engine. This project demonstrates how AI can synthesize natural language into structured visual relationships and auto-generate optimized layouts. Developed as a technical deep-dive into LLM-driven UI design and distributed homelab architecture
               </p>
-              <div className="flex justify-center">
-                <button 
-                  onClick={() => router.push('/design?id=new')}
-                  className="inline-flex items-center gap-2 px-8 py-4 bg-neutral-900 hover:bg-neutral-700 dark:bg-neutral-200 dark:hover:bg-white text-white dark:text-neutral-900 font-bold rounded-2xl shadow-lg transition-all transform hover:scale-105 active:scale-95"
+              <div className="flex justify-center mt-auto">
+                <Link
+                  href="/design?id=new"
+                  className="inline-flex w-full justify-center items-center gap-2 px-4 py-3 bg-white hover:bg-violet-50 text-violet-900 text-center text-sm font-bold rounded-2xl shadow-lg transition-colors duration-200 motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white focus-visible:ring-offset-4 focus-visible:ring-offset-violet-700"
                 >
                   Start Creating
-                </button>
+                </Link>
               </div>
             </div>
 
             {/* My Designs */}
-            <div id="my-creations-section" className="bg-white dark:bg-neutral-800 p-6 rounded-3xl shadow-xl border border-gray-100 dark:border-neutral-700 w-full scroll-mt-24">
-              <div className="w-12 h-12 bg-neutral-100 dark:bg-neutral-700 rounded-2xl flex items-center justify-center mx-auto mb-4">
-                <Layout className="text-neutral-700 dark:text-neutral-200" size={28} />
+            <div id="my-creations-section" className="flex flex-col bg-gradient-to-br from-sky-700 via-blue-700 to-indigo-800 p-6 rounded-3xl shadow-xl shadow-blue-900/20 border border-sky-400/30 w-full scroll-mt-24">
+              <div className="w-12 h-12 bg-white/10 ring-1 ring-white/25 rounded-2xl flex items-center justify-center mx-auto mb-4">
+                <Layout className="text-white" size={28} aria-hidden="true" />
               </div>
-              <h3 className="text-2xl font-bold text-gray-800 dark:text-gray-100 mb-4 text-center">View My System Designs</h3>
-              <p className="text-gray-600 dark:text-gray-400 mb-8 leading-relaxed text-center">
+              <h3 className="text-2xl font-bold text-white mb-4 text-center">View My System Designs</h3>
+              <p className="text-white mb-8 leading-relaxed text-center">
                 Full CRUD Control for System Design Blueprints. Manage the entire lifecycle of your architecture diagrams. Use AI to iterate on designs or take the wheel with manual orchestration to refine the details. Every change is tracked and stored, giving a persistent workspace for professional-grade system design.
               </p>
-              <div className="flex justify-center">
-                <button 
-                  onClick={() => router.push('/mydesigns')}
-                  className="inline-flex items-center gap-2 px-8 py-4 bg-neutral-900 hover:bg-neutral-700 dark:bg-neutral-200 dark:hover:bg-white text-white dark:text-neutral-900 font-bold rounded-2xl shadow-lg transition-all transform hover:scale-105 active:scale-95"
+              <div className="flex justify-center mt-auto">
+                <Link
+                  href="/mydesigns"
+                  className="inline-flex w-full justify-center items-center gap-2 px-4 py-3 bg-white hover:bg-sky-50 text-blue-900 text-center text-sm font-bold rounded-2xl shadow-lg transition-colors duration-200 motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white focus-visible:ring-offset-4 focus-visible:ring-offset-blue-700"
                 >
                   Go To My Designs
-                </button>
+                </Link>
               </div>
             </div>
 
             {/* Stock Analysis */}
-            <div className="bg-white dark:bg-neutral-800 p-6 rounded-3xl shadow-xl border border-gray-100 dark:border-neutral-700 w-full scroll-mt-24">
-              <div className="w-12 h-12 bg-neutral-100 dark:bg-neutral-700 rounded-2xl flex items-center justify-center mx-auto mb-4">
-                <TrendingUp className="text-neutral-700 dark:text-neutral-200" size={28} />
+            <div className="flex flex-col bg-gradient-to-br from-emerald-700 via-teal-700 to-cyan-800 p-6 rounded-3xl shadow-xl shadow-teal-900/20 border border-emerald-400/30 w-full scroll-mt-24">
+              <div className="w-12 h-12 bg-white/10 ring-1 ring-white/25 rounded-2xl flex items-center justify-center mx-auto mb-4">
+                <TrendingUp className="text-white" size={28} aria-hidden="true" />
               </div>
-              <h3 className="text-xl font-bold text-gray-800 dark:text-gray-100 mb-3 text-center">Stock Analysis (Quant MVP)</h3>
-              <p className="text-gray-600 dark:text-gray-400 mb-6 leading-relaxed text-center">
+              <h3 className="text-xl font-bold text-white mb-3 text-center">Stock Analysis (Quant MVP)</h3>
+              <p className="text-white mb-6 leading-relaxed text-center">
                 Analyze a live stream of stock prices for your selected tickers with moving averages and valuation signals such as Undervalued or Overvalued.
               </p>
-              <div className="flex justify-center">
-                <button
-                  onClick={() => router.push('/stockAnalysis')}
-                  className="inline-flex items-center gap-2 px-8 py-4 bg-neutral-900 hover:bg-neutral-700 dark:bg-neutral-200 dark:hover:bg-white text-white dark:text-neutral-900 font-bold rounded-2xl shadow-lg transition-all transform hover:scale-105 active:scale-95"
+              <div className="flex justify-center mt-auto">
+                <Link
+                  href="/stockAnalysis"
+                  className="inline-flex w-full justify-center items-center gap-2 px-4 py-3 bg-white hover:bg-emerald-50 text-teal-900 text-center text-sm font-bold rounded-2xl shadow-lg transition-colors duration-200 motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white focus-visible:ring-offset-4 focus-visible:ring-offset-teal-700"
                 >
                   Open Stock Analysis
-                </button>
+                </Link>
               </div>
             </div>
             </div>
-          </div>
+          </section>
         </div>
       </main>
 

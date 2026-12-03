@@ -1,4 +1,4 @@
-import { NextRequest } from 'next/server';
+import type { NextRequest } from 'next/server';
 
 export async function GET(
   request: NextRequest,
@@ -15,12 +15,16 @@ export async function GET(
     cache: 'no-store',
   });
   if (!response.ok) {
-    return new Response('Thumbnail unavailable', { status: response.status });
+    return new Response('Thumbnail unavailable', {
+      status: response.status,
+      headers: { 'Cache-Control': 'private, no-store', Vary: 'Authorization' },
+    });
   }
   return new Response(response.body, {
     headers: {
       'Content-Type': 'image/jpeg',
-      'Cache-Control': 'public, max-age=3600',
+      'Cache-Control': 'private, no-store',
+      'Vary': 'Authorization',
       'X-Content-Type-Options': 'nosniff',
     },
   });

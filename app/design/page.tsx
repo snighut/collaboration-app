@@ -13,7 +13,7 @@ import AppMobileMenu from '../../components/AppMobileMenu';
 import { toast } from 'sonner';
 import { useTheme } from '../../components/ThemeProvider';
 import { getDesign, updateDesignTitle } from '../actions/designs';
-import { clearDesignCache } from '../../lib/localCache';
+import { clearDesignCache, getDesignCacheKey } from '../../lib/localCache';
 import { Design } from '@/types';
 import InlineEditText from '@/components/InlineEditText';
 import PDFUploadButton from '@/components/PDFUploadButton';
@@ -28,22 +28,21 @@ function DesignPageContent() {
   const [menuOpen, setMenuOpen] = useState(false);
   const { user } = useAuth();
   const { toggleTheme } = useTheme();
-  const [title, setTitle] = useState('');
+  const [titleState, setTitleState] = useState<{ key: string; name: string } | null>(null);
   const [isSaving, setIsSaving] = useState(false);
   const [refreshCanvas, setRefreshCanvas] = useState(0);
 
-  // Handler for title change from CanvasTool
-  const handleTitleChange = useCallback((newTitle: string) => {
-    setTitle(newTitle);
-  }, []);
+  const localCacheKey = getDesignCacheKey(designId, session?.user.id);
+  const title = titleState?.key === localCacheKey ? titleState.name : '';
 
-  // Key for localStorage cache
-  const localCacheKey = designId ? `design-cache-${designId}` : 'design-cache-new';
+  const handleTitleChange = useCallback((newTitle: string) => {
+    setTitleState({ key: localCacheKey, name: newTitle });
+  }, [localCacheKey]);
 
   return (
     <>
       <div className="fixed inset-0 z-[99] flex flex-col bg-white dark:bg-neutral-900">
-        <ChatSidebar />
+        <ChatSidebar sourceDesignId={designId || undefined} />
         <header className="h-16 border-b border-gray-200 dark:border-neutral-700 flex items-center justify-between px-4 sm:px-8 bg-white dark:bg-neutral-800 shrink-0">
           <div className="flex items-center gap-2 sm:gap-4 min-w-0">
             <button
@@ -81,7 +80,7 @@ function DesignPageContent() {
                       const result = await updateDesignTitle(designId, { name: newTitle }, session.access_token);
                       setIsSaving(false);
                       if (result.success && result.data) {
-                        setTitle(result.data.name || newTitle);
+                        setTitleState({ key: localCacheKey, name: result.data.name || newTitle });
                         toast.success('Title updated!');
                         // Clear the cache and trigger a refresh in CanvasTool
                         clearDesignCache(localCacheKey);

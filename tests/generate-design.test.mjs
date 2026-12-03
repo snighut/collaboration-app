@@ -3,7 +3,13 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import ts from 'typescript';
 
-const source = await readFile(new URL('../app/actions/chat.ts', import.meta.url), 'utf8');
+const helperSource = await readFile(new URL('../lib/designGeneration.ts', import.meta.url), 'utf8');
+const helperJavascript = ts.transpileModule(helperSource, {
+  compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2020 },
+}).outputText;
+const helperUrl = `data:text/javascript;base64,${Buffer.from(helperJavascript).toString('base64')}`;
+const source = (await readFile(new URL('../app/actions/chat.ts', import.meta.url), 'utf8'))
+  .replace("'../../lib/designGeneration'", JSON.stringify(helperUrl));
 const javascript = ts.transpileModule(source, {
   compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2020 },
 }).outputText;
@@ -15,11 +21,11 @@ test('generateDesign sends only supported request fields', async (t) => {
     assert.deepEqual(JSON.parse(request.body), {
       query: 'Design a small web app',
       options: {
-        enableRagContext: true,
+        enableRagContext: false,
         enableValidationLoop: true,
         validationThreshold: 85,
-        maxRefinementCycles: 3,
-        maxIterations: 12,
+        maxRefinementCycles: 1,
+        maxIterations: 4,
       },
     });
     assert.equal(request.headers.Authorization, 'Bearer test-token');
