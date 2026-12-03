@@ -1,18 +1,11 @@
 'use server'
 
 import type { ChatHistoryMessage } from '../../lib/chatHistory';
+import { DEFAULT_GENERATION_OPTIONS, type GenerateDesignOptions } from '../../lib/designGeneration';
 
 interface Message {
   role: 'user' | 'assistant';
   content: string;
-}
-
-interface GenerateDesignOptions {
-  enableRagContext?: boolean;
-  enableValidationLoop?: boolean;
-  validationThreshold?: number;
-  maxRefinementCycles?: number;
-  maxIterations?: number;
 }
 
 type ChatProvider = 'openai' | 'qwen';
@@ -99,11 +92,7 @@ export async function generateDesign(
 
     const LLM_SERVICE_URL = process.env.LLM_SERVICE_URL || 'http://localhost:3002';
     const resolvedOptions: GenerateDesignOptions = {
-      enableRagContext: true,
-      enableValidationLoop: true,
-      validationThreshold: 85,
-      maxRefinementCycles: 3,
-      maxIterations: 12,
+      ...DEFAULT_GENERATION_OPTIONS,
       ...(options || {}),
     };
     
@@ -118,14 +107,11 @@ export async function generateDesign(
     });
 
     if (!response.ok) {
-      const errorText = await response.text();
-      console.error(`LLM Agent Error: ${response.status} ${response.statusText}`, errorText);
-      
       if (response.status === 401) {
-        throw new Error('Unauthorized: Invalid or expired authentication token');
+        return { success: false, error: 'Unauthorized: Invalid or expired authentication token' };
       }
       
-      throw new Error(`Failed to generate design: ${response.statusText}`);
+      throw new Error('Failed to generate design. Please try again.');
     }
 
     const data = await response.json();
@@ -134,16 +120,17 @@ export async function generateDesign(
       data: {
         designId: data.designId,
         name: data.name,
+        message: data.message,
+        status: data.status,
         reasoning: data.reasoning || [],
         metadata: data.metadata || {},
         validationDetails: data.validationDetails || null,
       },
     };
-  } catch (error) {
-    console.error('Error generating design:', error);
+  } catch {
     return {
       success: false,
-      error: error instanceof Error ? error.message : 'Failed to generate design',
+      error: 'Failed to generate design. Please try again.',
     };
   }
 }

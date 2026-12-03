@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useEffect, useTransition } from 'react';
+import { useState, useEffect, useTransition, useCallback, useRef } from 'react';
 import { useRouter } from 'next/navigation';
 import { getDesigns, deleteDesign } from '../actions/designs';
 import { ThemeToggleButton } from '@/components/ThemeToggleButton';
@@ -21,25 +21,31 @@ function MyDesigns() {
   const [menuOpen, setMenuOpen] = useState(false);
   const { toggleTheme } = useTheme();
   const router = useRouter();
-  const [designs, setDesigns] = useState<Design[]>([]);
+  const [loadedDesigns, setDesigns] = useState<Design[]>([]);
   const [viewMode, setViewMode] = useState<'grid' | 'list'>('grid');
-  const [isLoading, setIsLoading] = useState(true);
+  const [isFetching, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [isPending, startTransition] = useTransition();
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const { session, loading: authLoading } = useAuth();
+  const owner = session?.user.id || 'anonymous';
+  const activeOwner = useRef(owner);
+  activeOwner.current = owner;
+  const requestVersion = useRef(0);
+  const [loadedOwner, setLoadedOwner] = useState<string | null>(null);
+  const designs = loadedOwner === owner ? loadedDesigns : [];
+  const isLoading = authLoading || isFetching || loadedOwner !== owner;
 
-  // Fetch designs on mount
-  useEffect(() => {
-    if(authLoading) return;
-    loadDesigns();
-  }, [authLoading, session?.access_token]);
-
-  const loadDesigns = async () => {
+  const loadDesigns = useCallback(async () => {
+    if (authLoading) return;
+    const version = ++requestVersion.current;
+    const isCurrent = () => version === requestVersion.current && activeOwner.current === owner;
     setIsLoading(true);
     setError(null);
+    setDesigns([]);
     try {
       const response = await getDesigns(session?.access_token);
+      if (!isCurrent()) return;
       if (response.success) {
         setDesigns(response.data);
       } else {
@@ -51,17 +57,26 @@ function MyDesigns() {
         }
       }
     } catch (err) {
-      setError('An unexpected error occurred');
+      if (isCurrent()) setError('An unexpected error occurred');
     } finally {
-      setIsLoading(false);
+      if (isCurrent()) {
+        setLoadedOwner(owner);
+        setIsLoading(false);
+      }
     }
-  };
+  }, [authLoading, owner, session?.access_token]);
+
+  useEffect(() => {
+    void loadDesigns();
+    return () => { requestVersion.current += 1; };
+  }, [loadDesigns]);
 
   const handleDeleteDesign = async (designId: string) => {
     if (!confirm('Are you sure you want to delete this design?')) return;
     setDeletingId(designId);
     startTransition(async () => {
       const result = await deleteDesign(designId, session?.access_token);
+      if (activeOwner.current !== owner) return;
       if (result.success) {
         // Optimistically remove from UI
         setDesigns(prev => prev.filter(p => p.id !== designId));
@@ -435,16 +450,6 @@ function MyDesigns() {
             </div>
           )}
 
-          {/* Disclaimer Section */}
-          {!isLoading && designs.length > 0 && (
-            <div className="mt-12 pt-8 border-t border-gray-200 dark:border-neutral-700">
-              <div className="bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800 rounded-xl p-6">
-                <p className="text-sm text-blue-800 dark:text-blue-300 leading-relaxed">
-                  <strong>Note:</strong> These designs are experimental prototypes generated with AI assistance and do not represent 100% production-grade reality. They're works in progress created for learning and demonstration purposes as part of my personal portfolio project.
-                </p>
-              </div>
-            </div>
-          )}
         </div>
       </main>
 

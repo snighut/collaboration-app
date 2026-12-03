@@ -4,6 +4,10 @@
  * Utility functions for localStorage-based caching of design data.
  */
 
+export function getDesignCacheKey(designId?: string | null, ownerId?: string | null): string {
+  return `design-cache:${ownerId || 'anonymous'}:${designId || 'new'}`;
+}
+
 export function getDesignCache<T = any>(key: string): T | null {
   if (typeof window === 'undefined') return null;
   try {
