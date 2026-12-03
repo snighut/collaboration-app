@@ -367,31 +367,34 @@ const ChatSidebar: React.FC<{ sourceDesignId?: string }> = ({ sourceDesignId }) 
     <>
       {/* Expandable Sidebar */}
       <div
-        className={`fixed top-16 right-0 h-[calc(100vh-64px)] bg-white dark:bg-neutral-800 border-l border-gray-200 dark:border-neutral-700 shadow-2xl transition-all duration-300 ease-in-out flex flex-col ${
+        className={`fixed top-16 right-0 h-[calc(100vh-64px)] bg-white dark:bg-neutral-800 border-l border-teal-200 dark:border-teal-900 shadow-2xl shadow-teal-900/10 flex flex-col ${
           isExpanded ? 'w-full md:w-96 z-50' : 'w-0 z-40'
         }`}
       >
         {/* Chat Header - Fixed at top */}
         {isExpanded && (
-          <div className="p-4 border-b border-gray-200 dark:border-neutral-700 bg-white dark:bg-neutral-800 shrink-0">
+          <div className="p-4 border-b border-teal-100 dark:border-teal-900/60 bg-white dark:bg-neutral-800 shrink-0">
             <div className="flex items-center justify-between mb-1">
-              <h2 className="text-lg font-bold text-gray-900 dark:text-gray-100">
+              <h2 className="flex items-center gap-2 text-lg font-bold text-gray-900 dark:text-gray-100">
+                <span className="rounded-lg bg-teal-50 p-1.5 text-teal-700 dark:bg-teal-900/40 dark:text-teal-300">
+                  <Bot size={20} aria-hidden="true" />
+                </span>
                 AI Assistant
               </h2>
               <button
                 type="button"
                 onClick={resetConversation}
                 disabled={isBusy}
-                className="rounded-lg px-2 py-1 text-xs text-blue-600 dark:text-blue-400 hover:bg-gray-100 dark:hover:bg-neutral-700 disabled:opacity-50"
+                className="rounded-lg px-2 py-1 text-xs text-teal-700 dark:text-teal-300 hover:bg-teal-50 dark:hover:bg-teal-900/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-500 disabled:opacity-50"
               >
                 New chat
               </button>
               <button
                 onClick={() => setIsExpanded(false)}
-                className="p-1.5 hover:bg-gray-100 dark:hover:bg-neutral-700 rounded-lg text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-200 transition-colors"
+                className="p-1.5 hover:bg-sky-50 dark:hover:bg-sky-900/30 rounded-lg text-gray-500 dark:text-gray-400 hover:text-sky-700 dark:hover:text-sky-300 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500"
                 aria-label="Close AI chat"
               >
-                <X size={20} />
+                <X size={20} aria-hidden="true" />
               </button>
             </div>
             <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">
@@ -403,7 +406,7 @@ const ChatSidebar: React.FC<{ sourceDesignId?: string }> = ({ sourceDesignId }) 
                 checked={useQwen}
                 disabled={isBusy || Boolean(attachment)}
                 onChange={(event) => setUseQwen(event.target.checked)}
-                className="h-4 w-4 rounded border-gray-300 text-blue-600 focus:ring-blue-500"
+                className="h-4 w-4 rounded border-gray-300 accent-teal-700 focus-visible:ring-2 focus-visible:ring-teal-500"
               />
               <span>Use local Qwen for Chat</span>
             </label>
@@ -412,26 +415,27 @@ const ChatSidebar: React.FC<{ sourceDesignId?: string }> = ({ sourceDesignId }) 
             </p>
             <button
               onClick={() => setIsInfoExpanded(!isInfoExpanded)}
-              className="mt-3 text-xs text-blue-600 dark:text-blue-400 hover:text-blue-700 dark:hover:text-blue-300 flex items-center gap-1 transition-colors"
+              aria-expanded={isInfoExpanded}
+              className="mt-3 rounded-sm text-xs text-sky-700 dark:text-sky-300 hover:text-sky-900 dark:hover:text-sky-200 flex items-center gap-1 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500"
             >
               <span>{isInfoExpanded ? '▼' : '▶'}</span>
               <span>{isInfoExpanded ? 'Hide' : 'Show'} feature details</span>
             </button>
             {isInfoExpanded && (
               <>
-                <div className="mt-3 p-3 bg-neutral-50 dark:bg-neutral-800 border border-neutral-200 dark:border-neutral-700 rounded-lg">
+                <div className="mt-3 p-3 bg-neutral-50 dark:bg-neutral-800 border border-teal-200 dark:border-teal-900 rounded-lg">
                   <p className="text-xs text-gray-700 dark:text-gray-300 leading-relaxed">
-                    <span className="font-semibold text-neutral-900 dark:text-neutral-100">Chat</span> uses the configured language model.
+                    <span className="font-semibold text-teal-800 dark:text-teal-200">Chat</span> uses the configured language model.
                   </p>
                 </div>
-                <div className="mt-2 p-3 bg-neutral-50 dark:bg-neutral-800 border border-neutral-200 dark:border-neutral-700 rounded-lg">
+                <div className="mt-2 p-3 bg-neutral-50 dark:bg-neutral-800 border border-sky-200 dark:border-sky-900 rounded-lg">
                   <p className="text-xs text-gray-700 dark:text-gray-300 leading-relaxed">
-                    <span className="font-semibold text-neutral-900 dark:text-neutral-100">Generate Design</span> uses recent conversation requirements to save a new draft and check it against validation criteria. Requires sign-in. Validation is not a guarantee of production readiness.
+                    <span className="font-semibold text-sky-800 dark:text-sky-200">Generate Design</span> uses recent conversation requirements to save a new draft and check it against validation criteria. Requires sign-in. Validation is not a guarantee of production readiness.
                   </p>
                 </div>
-                <div className="mt-2 p-3 bg-neutral-50 dark:bg-neutral-800 border border-neutral-200 dark:border-neutral-700 rounded-lg">
+                <div className="mt-2 p-3 bg-neutral-50 dark:bg-neutral-800 border border-amber-200 dark:border-amber-900 rounded-lg">
                   <p className="text-xs text-gray-700 dark:text-gray-300 leading-relaxed">
-                    <span className="font-semibold text-neutral-900 dark:text-neutral-100">Attachments</span> use local Qwen to read PNG, JPEG, WebP images and PDFs. One file up to 10 MiB; PDFs may contain at most 4 pages. Files are not added to a knowledge base.
+                    <span className="font-semibold text-amber-800 dark:text-amber-200">Attachments</span> use local Qwen to read PNG, JPEG, WebP images and PDFs. One file up to 10 MiB; PDFs may contain at most 4 pages. Files are not added to a knowledge base.
                   </p>
                 </div>
               </>
@@ -445,8 +449,8 @@ const ChatSidebar: React.FC<{ sourceDesignId?: string }> = ({ sourceDesignId }) 
             {messages.length === 0 ? (
               <div className="flex items-center justify-center h-full text-center px-4">
                 <div>
-                  <div className="w-16 h-16 bg-blue-50 dark:bg-blue-900/30 rounded-full flex items-center justify-center mx-auto mb-4">
-                    <Sparkles className="text-blue-600 dark:text-blue-400" size={24} />
+                  <div className="w-16 h-16 bg-teal-50 dark:bg-teal-900/30 rounded-full flex items-center justify-center mx-auto mb-4">
+                    <Sparkles className="text-teal-700 dark:text-teal-300" size={24} aria-hidden="true" />
                   </div>
                   <p className="text-gray-500 dark:text-gray-400 text-sm mb-2">
                     Start a conversation or generate a system design
@@ -466,7 +470,7 @@ const ChatSidebar: React.FC<{ sourceDesignId?: string }> = ({ sourceDesignId }) 
                     <div
                       className={`max-w-[85%] rounded-2xl px-4 py-2 ${
                         message.role === 'user'
-                          ? 'bg-blue-600 dark:bg-blue-500 text-white'
+                          ? 'bg-teal-700 text-white'
                           : 'bg-gray-100 dark:bg-neutral-700 text-gray-900 dark:text-gray-100'
                       }`}
                     >
@@ -483,7 +487,7 @@ const ChatSidebar: React.FC<{ sourceDesignId?: string }> = ({ sourceDesignId }) 
                         )}
                       </p>
                       {message.role === 'assistant' && message.generationResult && (
-                        <div className="mt-3 rounded-lg border border-gray-200 dark:border-neutral-600 bg-white/70 dark:bg-neutral-800/70 p-2.5">
+                        <div className="mt-3 rounded-lg border border-teal-200 dark:border-teal-900 bg-white/70 dark:bg-neutral-800/70 p-2.5">
                           <div className="text-xs text-gray-700 dark:text-gray-300 space-y-1">
                             <p>Validation: {generationMeetsQuality(message.generationResult) ? 'Criteria met — review required' : 'Incomplete — review required'}</p>
                             <p>Score: {message.generationResult.validationDetails.score} / 100 · Threshold: {message.generationResult.metadata.validationThreshold}</p>
@@ -506,17 +510,17 @@ const ChatSidebar: React.FC<{ sourceDesignId?: string }> = ({ sourceDesignId }) 
                       {message.designId && (
                         <button
                           onClick={() => router.push(`/design?id=${message.designId}`)}
-                          className="mt-3 w-full flex items-center justify-center gap-2 px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white text-sm font-medium rounded-lg transition-colors"
+                          className="mt-3 w-full flex items-center justify-center gap-2 px-4 py-2 bg-sky-700 hover:bg-sky-800 text-white text-sm font-medium rounded-lg transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 focus-visible:ring-offset-2 dark:focus-visible:ring-offset-neutral-800"
                         >
-                          <Sparkles size={16} />
+                          <Sparkles size={16} aria-hidden="true" />
                           <span>Open draft</span>
-                          <ExternalLink size={16} />
+                          <ExternalLink size={16} aria-hidden="true" />
                         </button>
                       )}
                       <p
                         className={`text-xs mt-1 ${
                           message.role === 'user'
-                            ? 'text-blue-100'
+                            ? 'text-teal-50'
                             : 'text-gray-500 dark:text-gray-400'
                         }`}
                       >
@@ -539,7 +543,7 @@ const ChatSidebar: React.FC<{ sourceDesignId?: string }> = ({ sourceDesignId }) 
                 {isBusy && (
                   <div className="flex justify-start">
                     <div className="bg-gray-100 dark:bg-neutral-700 rounded-2xl px-4 py-3 flex items-center gap-2">
-                      <Loader2 className="text-gray-500 dark:text-gray-400 animate-spin" size={20} />
+                      <Loader2 className="text-teal-600 dark:text-teal-400 animate-spin motion-reduce:animate-none" size={20} aria-hidden="true" />
                       {isGeneratingDesign && (
                         <span role="status" className="text-sm text-gray-600 dark:text-gray-300">
                           {generationStopState !== 'idle' ? 'Stopping — waiting for any pending save to finish'
@@ -564,7 +568,7 @@ const ChatSidebar: React.FC<{ sourceDesignId?: string }> = ({ sourceDesignId }) 
 
         {/* Input Area - Fixed at bottom */}
         {isExpanded && (
-          <div className="p-3 md:p-4 border-t border-gray-200 dark:border-neutral-700 bg-white dark:bg-neutral-800 shrink-0">
+          <div className="p-3 md:p-4 border-t border-teal-100 dark:border-teal-900/60 bg-white dark:bg-neutral-800 shrink-0">
             <form
               onSubmit={handleSubmit}
               onDragEnter={handleAttachmentDragOver}
@@ -576,10 +580,10 @@ const ChatSidebar: React.FC<{ sourceDesignId?: string }> = ({ sourceDesignId }) 
               }}
               onDrop={handleAttachmentDrop}
               aria-label="Chat composer"
-              className={`flex flex-col gap-2 ${isDraggingAttachment ? 'rounded-xl outline outline-2 outline-offset-4 outline-blue-500 bg-blue-50 dark:bg-blue-950' : ''}`}
+              className={`flex flex-col gap-2 ${isDraggingAttachment ? 'rounded-xl outline outline-2 outline-offset-4 outline-sky-500 bg-sky-50 dark:bg-sky-950' : ''}`}
             >
               {isDraggingAttachment && (
-                <p role="status" className="text-sm text-blue-700 dark:text-blue-300">
+                <p role="status" className="text-sm text-sky-700 dark:text-sky-300">
                   Drop one image or PDF here
                 </p>
               )}
@@ -595,16 +599,16 @@ const ChatSidebar: React.FC<{ sourceDesignId?: string }> = ({ sourceDesignId }) 
               />
               {attachment && (
                 <div className="flex items-center gap-2 rounded-lg border border-gray-200 dark:border-neutral-600 p-2 text-sm text-gray-700 dark:text-gray-200">
-                  {attachment.type === 'application/pdf' ? <FileText size={20} aria-hidden="true" /> : <FileImage size={20} aria-hidden="true" />}
+                  {attachment.type === 'application/pdf' ? <FileText size={20} className="text-amber-700 dark:text-amber-300" aria-hidden="true" /> : <FileImage size={20} className="text-sky-700 dark:text-sky-300" aria-hidden="true" />}
                   <span className="min-w-0 flex-1 truncate" title={attachment.name}>{attachment.name}</span>
                   <button
                     type="button"
                     onClick={() => { setAttachment(null); setAttachmentError(''); }}
                     aria-label={`Remove attachment ${attachment.name}`}
                     disabled={isBusy}
-                    className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg hover:bg-gray-100 dark:hover:bg-neutral-700 disabled:opacity-50"
+                    className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-sky-700 dark:text-sky-300 hover:bg-sky-50 dark:hover:bg-sky-900/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 disabled:opacity-50"
                   >
-                    <X size={18} />
+                    <X size={18} aria-hidden="true" />
                   </button>
                 </div>
               )}
@@ -617,7 +621,7 @@ const ChatSidebar: React.FC<{ sourceDesignId?: string }> = ({ sourceDesignId }) 
               {isDesignId(sourceDesignId) && (
                 <label className="flex items-start gap-2 text-xs text-gray-700 dark:text-gray-300">
                   <input type="checkbox" checked={refineAsNewDraft} disabled={isBusy}
-                    onChange={event => setRefinementSourceId(event.target.checked ? sourceDesignId! : null)} className="mt-0.5" />
+                    onChange={event => setRefinementSourceId(event.target.checked ? sourceDesignId! : null)} className="mt-0.5 accent-teal-700 focus-visible:ring-2 focus-visible:ring-teal-500" />
                   <span>Refine as new draft — copy the current saved design; keep the original unchanged. Unsaved canvas edits are not included. Uncheck to create an unrelated new draft.</span>
                 </label>
               )}
@@ -628,9 +632,9 @@ const ChatSidebar: React.FC<{ sourceDesignId?: string }> = ({ sourceDesignId }) 
               )}
               {generationNotice && <p role="status" className="text-xs text-amber-700 dark:text-amber-300">{generationNotice}</p>}
               {lastSavedDraft && (
-                <div className="rounded-lg border border-gray-200 dark:border-neutral-600 p-2 text-xs text-gray-700 dark:text-gray-300">
+                <div className="rounded-lg border border-sky-200 dark:border-sky-900 p-2 text-xs text-gray-700 dark:text-gray-300">
                   <p>Last saved draft (review required): {lastSavedDraft.name}</p>
-                  <a className="text-blue-600 dark:text-blue-400 underline" href={`/design?id=${lastSavedDraft.designId}`}>Open draft</a>
+                  <a className="rounded-sm text-sky-700 dark:text-sky-300 underline hover:text-sky-900 dark:hover:text-sky-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500" href={`/design?id=${lastSavedDraft.designId}`}>Open draft</a>
                   <p>Kept even if generation stops or disconnects. Available again in this tab after reload.</p>
                 </div>
               )}
@@ -640,7 +644,7 @@ const ChatSidebar: React.FC<{ sourceDesignId?: string }> = ({ sourceDesignId }) 
                     setGenerationNotice('');
                     generationCancellation.current?.requestStop();
                   }} disabled={generationStopState !== 'idle'}
-                    className="rounded-lg border border-gray-300 px-3 py-2 text-sm text-gray-700 dark:text-gray-200 disabled:opacity-50">
+                    className="rounded-lg border border-amber-300 dark:border-amber-800 px-3 py-2 text-sm text-amber-800 dark:text-amber-200 hover:bg-amber-50 dark:hover:bg-amber-900/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500 disabled:opacity-50">
                     {generationStopState === 'idle' ? 'Stop generation' : 'Stopping…'}
                   </button>
                   {generationStopState !== 'idle' && (
@@ -660,18 +664,21 @@ const ChatSidebar: React.FC<{ sourceDesignId?: string }> = ({ sourceDesignId }) 
                   aria-label="Attach an image or PDF"
                   title="Attach an image or PDF (10 MiB; PDF up to 4 pages)"
                   disabled={isBusy}
-                  className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-gray-200 dark:border-neutral-600 text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-neutral-700 disabled:opacity-50"
+                  className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-sky-200 dark:border-sky-900 text-sky-700 dark:text-sky-300 hover:bg-sky-50 dark:hover:bg-sky-900/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 disabled:opacity-50"
                 >
-                  <Plus size={20} />
+                  <Plus size={20} aria-hidden="true" />
                 </button>
                 <textarea
                   ref={inputRef}
+                  aria-label="Chat message"
+                  name="message"
+                  autoComplete="off"
                   value={inputValue}
                   onChange={(e) => setInputValue(e.target.value)}
                   onKeyDown={handleKeyDown}
                   placeholder="Ask a question or describe a system design..."
                   rows={2}
-                  className="flex-1 px-3 py-2 text-base bg-gray-50 dark:bg-neutral-900 border border-gray-200 dark:border-neutral-600 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500 dark:focus:ring-blue-400 resize-none text-gray-900 dark:text-gray-100 placeholder-gray-400 dark:placeholder-gray-500"
+                  className="min-w-0 flex-1 px-3 py-2 text-base bg-gray-50 dark:bg-neutral-900 border border-gray-200 dark:border-neutral-600 rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-500 dark:focus-visible:ring-teal-400 resize-none text-gray-900 dark:text-gray-100 placeholder-gray-400 dark:placeholder-gray-500"
                   disabled={isBusy}
                   maxLength={attachment ? MAX_ATTACHMENT_PROMPT_LENGTH : undefined}
                   style={{ 
@@ -686,9 +693,9 @@ const ChatSidebar: React.FC<{ sourceDesignId?: string }> = ({ sourceDesignId }) 
                   <button
                     type="submit"
                     disabled={(!inputValue.trim() && !attachment) || isBusy}
-                    className="flex-1 flex items-center justify-center gap-1 px-3 md:px-4 py-2 bg-neutral-900 hover:bg-neutral-700 dark:bg-neutral-200 dark:hover:bg-white text-white dark:text-neutral-900 text-sm font-medium rounded-xl transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                    className="flex-1 flex items-center justify-center gap-1 px-3 md:px-4 py-2 bg-teal-700 hover:bg-teal-800 text-white text-sm font-medium rounded-xl transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-500 focus-visible:ring-offset-2 dark:focus-visible:ring-offset-neutral-800 disabled:opacity-50 disabled:cursor-not-allowed"
                   >
-                    <Send size={18} />
+                    <Send size={18} aria-hidden="true" />
                     <span>Chat</span>
                   </button>
                 </div>
@@ -696,9 +703,9 @@ const ChatSidebar: React.FC<{ sourceDesignId?: string }> = ({ sourceDesignId }) 
                   type="button"
                   onClick={handleGenerateDesign}
                   disabled={!inputValue.trim() || isBusy || Boolean(attachment)}
-                  className="w-full flex items-center justify-center gap-1 px-3 md:px-4 py-2 bg-neutral-900 hover:bg-neutral-700 dark:bg-neutral-200 dark:hover:bg-white text-white dark:text-neutral-900 text-sm font-medium rounded-xl transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                  className="w-full flex items-center justify-center gap-1 px-3 md:px-4 py-2 bg-sky-700 hover:bg-sky-800 text-white text-sm font-medium rounded-xl transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 focus-visible:ring-offset-2 dark:focus-visible:ring-offset-neutral-800 disabled:opacity-50 disabled:cursor-not-allowed"
                 >
-                  <Sparkles size={18} />
+                  <Sparkles size={18} aria-hidden="true" />
                   <span>{refineAsNewDraft && isDesignId(sourceDesignId) ? 'Refine as new draft' : 'Generate Design'}</span>
                 </button>
               </div>
@@ -714,13 +721,13 @@ const ChatSidebar: React.FC<{ sourceDesignId?: string }> = ({ sourceDesignId }) 
       {!isExpanded && (
         <button
           onClick={() => setIsExpanded(true)}
-          className="fixed top-[calc(50%-100px)] right-0 -translate-y-1/2 z-[2000] bg-neutral-900 hover:bg-neutral-700 dark:bg-neutral-200 dark:hover:bg-white text-white dark:text-neutral-900 p-3 shadow-lg transition-all duration-300 group rounded-l-xl"
+          className="fixed top-[calc(50%-100px)] right-0 -translate-y-1/2 z-[2000] bg-teal-700 hover:bg-teal-800 text-white p-3 shadow-lg shadow-teal-900/20 transition-colors duration-200 group rounded-l-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-400 focus-visible:ring-offset-2 dark:focus-visible:ring-offset-neutral-900"
           aria-label="Open AI chat"
           title="Open AI Assistant"
         >
           <div className="relative">
-            <Bot size={24} className="group-hover:scale-110 transition-transform" />
-            <span className="absolute -top-1 -right-1 w-2 h-2 bg-green-400 rounded-full animate-pulse"></span>
+            <Bot size={24} className="motion-safe:group-hover:scale-110 motion-safe:transition-transform" aria-hidden="true" />
+            <span className="absolute -top-1 -right-1 w-2 h-2 bg-sky-300 rounded-full" aria-hidden="true"></span>
           </div>
         </button>
       )}
