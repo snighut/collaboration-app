@@ -12,7 +12,23 @@ export async function loadCanvasDesign(
   const result = await fetchDesign();
   if (!result.success || !result.data) return { success: false, error: result.error || 'Design unavailable.' };
   const cached = restoreCache ? getDesignCache<CanvasState>(cacheKey) : null;
-  if (cached && cached.id === result.data.id) return { success: true, data: cached };
+  if (cached && cached.id === result.data.id) {
+    const savedItems = new Map(
+      transformFromBackendSchema(result.data).objects.map(item => [item.name, item]),
+    );
+    return {
+      success: true,
+      data: {
+        ...cached,
+        objects: cached.objects.map(object => {
+          const saved = savedItems.get(object.name);
+          return object.context === undefined && saved?.context !== undefined
+            ? { ...object, context: saved.context }
+            : object;
+        }),
+      },
+    };
+  }
   const design = result.data;
   return {
     success: true,
