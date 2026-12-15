@@ -490,6 +490,23 @@ const ChatSidebar: React.FC<{ sourceDesignId?: string }> = ({ sourceDesignId }) 
                             <p>Score: {message.generationResult.validationDetails.score} / 100 · Threshold: {message.generationResult.metadata.validationThreshold}</p>
                             <p>Checks passed: {message.generationResult.validationDetails.passed ? 'Yes' : 'No'} · Threshold met: {message.generationResult.metadata.thresholdMet ? 'Yes' : 'No'}</p>
                             <p>Components: {message.generationResult.metadata.componentsCount} · Connections: {message.generationResult.metadata.connectionsCount}</p>
+                            {message.generationResult.metadata.retrieval && (
+                              <details className="pt-1">
+                                <summary className="cursor-pointer font-semibold">Retrieved references ({message.generationResult.metadata.retrieval.citations.length})</summary>
+                                <p className="mt-1">Conditional guidance, not proof this draft implements it.</p>
+                                <ul className="list-disc pl-4">
+                                  {message.generationResult.metadata.retrieval.citations.map(source => (
+                                    <li key={source.id}>
+                                      <a href={source.url} target="_blank" rel="noopener noreferrer" title={source.section} className="underline focus-visible:outline focus-visible:outline-2">{source.title}</a>
+                                    </li>
+                                  ))}
+                                </ul>
+                                <p className="mt-1 font-semibold">Evidence limitations:</p>
+                                <ul className="list-disc pl-4">
+                                  {message.generationResult.metadata.retrieval.gaps.map((gap, index) => <li key={index}>{gap}</li>)}
+                                </ul>
+                              </details>
+                            )}
                             {(['missingRequirements', 'gaps', 'recommendations'] as const).map(key =>
                               message.generationResult!.validationDetails[key].length > 0 && (
                                 <div key={key}>
