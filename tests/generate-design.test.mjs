@@ -21,7 +21,7 @@ test('generateDesign sends only supported request fields', async (t) => {
     assert.deepEqual(JSON.parse(request.body), {
       query: 'Design a small web app',
       options: {
-        enableRagContext: false,
+        enableRagContext: true,
         enableValidationLoop: true,
         validationThreshold: 85,
         maxRefinementCycles: 1,

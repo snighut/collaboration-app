@@ -9,7 +9,7 @@ export interface GenerateDesignOptions {
 }
 
 export const DEFAULT_GENERATION_OPTIONS: GenerateDesignOptions = {
-  enableRagContext: false,
+  enableRagContext: true,
   enableValidationLoop: true,
   validationThreshold: 85,
   maxRefinementCycles: 1,
@@ -50,6 +50,12 @@ export interface DesignGenerationResult {
     processingTimeMs?: number;
     validationThreshold: number;
     thresholdMet: boolean;
+    retrieval?: {
+      corpusVersion: string;
+      strategy: string;
+      citations: Array<{ id: string; patternId: string; title: string; url: string; section: string }>;
+      gaps: string[];
+    };
   };
   validationDetails: {
     score: number;
@@ -72,6 +78,14 @@ const isNumber = (value: unknown): value is number => typeof value === 'number' 
 const isScore = (value: unknown): value is number => isNumber(value) && value >= 0 && value <= 100;
 const isCount = (value: unknown): value is number => isNumber(value) && Number.isInteger(value) && value >= 0;
 const isStrings = (value: unknown): value is string[] => Array.isArray(value) && value.every(item => typeof item === 'string');
+function isRetrieval(value: unknown): boolean {
+  if (!isRecord(value) || typeof value.corpusVersion !== 'string' || typeof value.strategy !== 'string' ||
+      !isStrings(value.gaps) || !Array.isArray(value.citations) || value.citations.length > 6) return false;
+  return value.citations.every(citation => {
+    if (!isRecord(citation) || !['id', 'patternId', 'title', 'url', 'section'].every(key => typeof citation[key] === 'string')) return false;
+    try { return new URL(String(citation.url)).protocol === 'https:'; } catch { return false; }
+  });
+}
 export const isDesignId = (value: unknown): value is string =>
   typeof value === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value);
 export const isGenerationRunId = (value: unknown): value is string =>
@@ -90,6 +104,7 @@ export function isGenerationResult(value: unknown): value is DesignGenerationRes
     typeof value.message === 'string' && (value.reasoning === undefined || isStrings(value.reasoning)) &&
     isRecord(metadata) && isCount(metadata.componentsCount) && isCount(metadata.connectionsCount) &&
     isScore(metadata.validationThreshold) && typeof metadata.thresholdMet === 'boolean' &&
+    (metadata.retrieval === undefined || isRetrieval(metadata.retrieval)) &&
     (metadata.processingTimeMs === undefined || (isNumber(metadata.processingTimeMs) && metadata.processingTimeMs >= 0)) &&
     isRecord(validation) && isScore(validation.score) && typeof validation.passed === 'boolean' &&
     isStrings(validation.missingRequirements) && isStrings(validation.gaps) &&

@@ -91,6 +91,21 @@ test('parser rejects EOF without complete, unterminated complete, invalid JSON, 
   }
 });
 
+test('retrieved reference provenance survives the stream and unsafe links are rejected', async () => {
+  const retrieval = {
+    corpusVersion: 'test-version', strategy: 'hybrid',
+    citations: [{ id: 'K:cache-aside', patternId: 'cache-aside', title: 'Cache aside', url: 'https://example.com/cache', section: 'Consistency' }],
+    gaps: ['Scale unspecified'],
+  };
+  const grounded = { ...result, metadata: { ...result.metadata, retrieval } };
+  const events = await collect(streamOf(frame('complete', grounded)));
+  assert.deepEqual(events[0].data.metadata.retrieval, retrieval);
+  for (const url of ['javascript:alert(1)', 'data:text/html,unsafe', 'http://example.com']) {
+    const unsafe = { ...retrieval, citations: [{ ...retrieval.citations[0], url }] };
+    await assert.rejects(collect(streamOf(frame('complete', { ...result, metadata: { ...result.metadata, retrieval: unsafe } }))));
+  }
+});
+
 test('parser stops and cancels an open upstream immediately after complete', async () => {
   let cancelled = false;
   const stream = new ReadableStream({
