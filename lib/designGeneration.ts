@@ -80,7 +80,7 @@ const isCount = (value: unknown): value is number => isNumber(value) && Number.i
 const isStrings = (value: unknown): value is string[] => Array.isArray(value) && value.every(item => typeof item === 'string');
 function isRetrieval(value: unknown): boolean {
   if (!isRecord(value) || typeof value.corpusVersion !== 'string' || typeof value.strategy !== 'string' ||
-      !isStrings(value.gaps) || !Array.isArray(value.citations) || value.citations.length > 6) return false;
+      !isStrings(value.gaps) || !Array.isArray(value.citations) || value.citations.length > 8) return false;
   return value.citations.every(citation => {
     if (!isRecord(citation) || !['id', 'patternId', 'title', 'url', 'section'].every(key => typeof citation[key] === 'string')) return false;
     try { return new URL(String(citation.url)).protocol === 'https:'; } catch { return false; }

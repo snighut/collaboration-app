@@ -117,6 +117,39 @@ test('parser stops and cancels an open upstream immediately after complete', asy
   assert.equal(stream.locked, false);
 });
 
+test('terminal draft accepts the backend eight-source budget but rejects oversized provenance', async () => {
+  const citations = Array.from({ length: 8 }, (_, index) => ({
+    id: `K:pattern-${index}`, patternId: `pattern-${index}`,
+    title: `Reference ${index}`, url: `https://example.com/pattern-${index}`, section: 'Mechanism',
+  }));
+  const bounded = {
+    ...result,
+    status: 'draft',
+    metadata: {
+      ...result.metadata, thresholdMet: false,
+      retrieval: { corpusVersion: 'test-version', strategy: 'hybrid', gaps: [], citations },
+    },
+    validationDetails: { ...result.validationDetails, score: 0, passed: false, gaps: ['Repair missing paths'] },
+  };
+  for (const count of [7, 8]) {
+    const payload = {
+      ...bounded,
+      metadata: { ...bounded.metadata, retrieval: { ...bounded.metadata.retrieval, citations: citations.slice(0, count) } },
+    };
+    const events = await collect(streamOf(frame('draft', draft), frame('complete', payload)));
+    assert.equal(events.at(-1).data.metadata.retrieval.citations.length, count);
+    assert.equal(generationMeetsQuality(events.at(-1).data), false);
+  }
+  const oversized = {
+    ...bounded,
+    metadata: {
+      ...bounded.metadata,
+      retrieval: { ...bounded.metadata.retrieval, citations: [...citations, { ...citations[0], id: 'K:extra', patternId: 'extra' }] },
+    },
+  };
+  await assert.rejects(collect(streamOf(frame('complete', oversized))), error => error.code === 'generation_failed');
+});
+
 test('abort before first frame and while waiting cancels reader and reports user-stopped', async () => {
   for (const alreadyAborted of [true, false]) {
     const controller = new AbortController();
