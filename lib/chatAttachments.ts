@@ -1,4 +1,5 @@
 import type { ChatHistoryMessage } from './chatHistory';
+import { readChatStream, type ChatPhase } from './chatStream';
 
 export const MAX_CHAT_ATTACHMENT_BYTES = 10 * 1024 * 1024;
 export const MAX_ATTACHMENT_PROMPT_LENGTH = 2000;
@@ -19,7 +20,7 @@ export function validateChatAttachmentSelection(files: readonly Pick<File, 'size
   return validateChatAttachment(files[0]);
 }
 
-export async function answerChatAttachment(prompt: string, file: File, accessToken?: string, history: ChatHistoryMessage[] = []): Promise<string> {
+export async function answerChatAttachment(prompt: string, file: File, accessToken?: string, history: ChatHistoryMessage[] = [], options: { onStatus?: (phase: ChatPhase) => void } = {}): Promise<string> {
   const validationError = validateChatAttachment(file);
   if (validationError) throw new Error(validationError);
   if (!prompt.trim() || prompt.trim().length > MAX_ATTACHMENT_PROMPT_LENGTH) {
@@ -32,9 +33,15 @@ export async function answerChatAttachment(prompt: string, file: File, accessTok
   const response = await fetch('/api/chat/attachment', {
     method: 'POST',
     body: form,
-    headers: accessToken ? { Authorization: `Bearer ${accessToken}` } : {},
+    headers: { Accept: 'text/event-stream', ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}) },
     signal: AbortSignal.timeout(180_000),
   });
+  if (response.ok && response.headers.get('content-type')?.includes('text/event-stream') && response.body) {
+    let answer = '';
+    for await (const chunk of readChatStream(response.body, { ...options, requireDone: true })) answer += chunk;
+    if (!answer.trim()) throw new Error('The model returned an empty answer.');
+    return answer;
+  }
   const payload: unknown = await response.json();
   if (!response.ok) {
     if (response.status === 429) {

@@ -69,3 +69,30 @@ test('propagates read failures and releases the reader', async () => {
   await assert.rejects(collect(stream), /Connection lost/);
   assert.equal(stream.locked, false);
 });
+
+test('reports only whitelisted live phases without rendering progress or reasoning data as answer text', async () => {
+    const phases = [];
+    const text = 'event: status\ndata: {"phase":"retrieving"}\n\n' +
+      'event: status\ndata: {"phase":"waiting"}\n\n' +
+      'event: reasoning\ndata: private reasoning must not render\n\n' +
+      'event: status\ndata: {"phase":"made_up_phase"}\n\n' +
+      'event: status\ndata: {"phase":"responding"}\n\n' +
+      'data: Final answer\n\ndata: [DONE]\n\n';
+    const bytes = new TextEncoder().encode(text);
+    let answer = '';
+    for await (const chunk of readChatStream(streamOf(...Array.from(bytes, byte => Uint8Array.of(byte))), { onStatus: phase => phases.push(phase) })) answer += chunk;
+    assert.equal(answer, 'Final answer');
+    assert.deepEqual(phases, ['retrieving', 'waiting', 'responding']);
+});
+
+test('turns coded pipeline errors into fixed messages instead of displaying upstream details', async () => {
+    await assert.rejects(collect(streamOf('event: error\ndata: {"code":"retrieval_unavailable","message":"private SDK details"}\n\n')),
+      error => /Reference retrieval is unavailable/.test(error.message) && !error.message.includes('private'));
+    await assert.rejects(collect(streamOf('event: error\ndata: {"code":"unknown","message":"private SDK details"}\n\n')),
+      error => /model could not finish/.test(error.message) && !error.message.includes('private'));
+});
+
+test('required completion reports a truncated grounded answer instead of silently completing', async () => {
+  async function consume() { for await (const chunk of readChatStream(streamOf('data: partial\n\n'), { requireDone: true })) assert.equal(chunk, 'partial'); }
+  await assert.rejects(consume(), /could not finish/);
+});
