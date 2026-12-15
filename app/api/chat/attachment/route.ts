@@ -88,16 +88,24 @@ export async function POST(request: Request): Promise<Response> {
   form.set('history', JSON.stringify(history));
   try {
     const authorization = request.headers.get('authorization');
+    const wantsProgress = request.headers.get('accept')?.includes('text/event-stream');
     const response = await fetch(
       `${process.env.LLM_SERVICE_URL || 'http://localhost:3002'}/api/v1/llm/attachment-answer`,
       {
         method: 'POST',
         body: form,
-        headers: authorization ? { Authorization: authorization } : {},
+        headers: { ...(authorization ? { Authorization: authorization } : {}), ...(wantsProgress ? { Accept: 'text/event-stream' } : {}) },
         signal: AbortSignal.timeout(170_000),
         cache: 'no-store',
       },
     );
+    if (response.ok && wantsProgress && response.headers.get('content-type')?.includes('text/event-stream') && response.body) {
+      return new Response(response.body, { headers: {
+        'Content-Type': 'text/event-stream',
+        'Cache-Control': 'no-cache, no-transform',
+        'X-Accel-Buffering': 'no',
+      } });
+    }
     const payload: unknown = await response.json();
     const headers = new Headers();
     const retryAfter = response.headers.get('retry-after');

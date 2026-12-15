@@ -5,7 +5,7 @@ import { Send, Loader2, Bot, X, Sparkles, ExternalLink, Plus, FileImage, FileTex
 import { askMistral } from '../app/actions/chat';
 import { useRouter } from 'next/navigation';
 import { useAuth } from './AuthProvider';
-import { readChatStream } from '../lib/chatStream';
+import { readChatStream, ChatStreamError, CHAT_PHASE_LABELS, type ChatPhase } from '../lib/chatStream';
 import { answerChatAttachment, MAX_ATTACHMENT_PROMPT_LENGTH, validateChatAttachmentSelection } from '../lib/chatAttachments';
 import { prepareChatHistory } from '../lib/chatHistory';
 import {
@@ -37,6 +37,8 @@ const ChatSidebar: React.FC<{ sourceDesignId?: string }> = ({ sourceDesignId }) 
   const [messages, setMessages] = useState<Message[]>([]);
   const [inputValue, setInputValue] = useState('');
   const [isLoading, setIsLoading] = useState(false);
+  const [chatPhase, setChatPhase] = useState<ChatPhase | null>(null);
+  const [chatElapsed, setChatElapsed] = useState(0);
   const [isGeneratingDesign, setIsGeneratingDesign] = useState(false);
   const [attachment, setAttachment] = useState<File | null>(null);
   const [attachmentError, setAttachmentError] = useState('');
@@ -73,6 +75,7 @@ const ChatSidebar: React.FC<{ sourceDesignId?: string }> = ({ sourceDesignId }) 
     setStreamingCompletion('');
     setIsDraggingAttachment(false);
     setIsLoading(false);
+    setChatPhase(null);
     setIsGeneratingDesign(false);
     setGenerationProgress(null);
     setGenerationNotice('');
@@ -86,6 +89,13 @@ const ChatSidebar: React.FC<{ sourceDesignId?: string }> = ({ sourceDesignId }) 
     generationCancellation.current?.finish();
   }, []);
   useEffect(() => { setRefinementSourceId(null); }, [sourceDesignId]);
+  useEffect(() => {
+    if (!isLoading) return;
+    const started = Date.now();
+    setChatElapsed(0);
+    const timer = setInterval(() => setChatElapsed(Math.floor((Date.now() - started) / 1000)), 1000);
+    return () => clearInterval(timer);
+  }, [isLoading]);
   useEffect(() => {
     try {
       setLastSavedDraft(session?.user.id ? recoverSavedDraft(window.sessionStorage, session.user.id) : null);
@@ -188,6 +198,7 @@ const ChatSidebar: React.FC<{ sourceDesignId?: string }> = ({ sourceDesignId }) 
     setMessages(prev => [...prev, userMessage]);
     setInputValue('');
     setIsLoading(true);
+    setChatPhase(attachment ? 'uploading' : 'connecting');
     setStreamingCompletion('');
     setAttachmentError('');
     setContextNotice(context.droppedMessages
@@ -212,7 +223,9 @@ const ChatSidebar: React.FC<{ sourceDesignId?: string }> = ({ sourceDesignId }) 
 
     try {
       if (attachment) {
-        const response = await answerChatAttachment(prompt, attachment, session?.access_token, context.history);
+        const response = await answerChatAttachment(prompt, attachment, session?.access_token, context.history, {
+          onStatus: phase => { if (isCurrentConversation()) setChatPhase(phase); },
+        });
         addReply(response);
         return;
       }
@@ -226,7 +239,10 @@ const ChatSidebar: React.FC<{ sourceDesignId?: string }> = ({ sourceDesignId }) 
       let completion = '';
 
       try {
-        for await (const content of readChatStream(stream)) {
+        for await (const content of readChatStream(stream, {
+          requireDone: true,
+          onStatus: phase => { if (isCurrentConversation()) setChatPhase(phase); },
+        })) {
           if (!isCurrentConversation()) return;
           completion += content;
           setStreamingCompletion(completion);
@@ -234,6 +250,7 @@ const ChatSidebar: React.FC<{ sourceDesignId?: string }> = ({ sourceDesignId }) 
       } catch (readError) {
         if (!completion) throw readError;
         console.warn('Chat stream interrupted after receiving a partial response.', readError);
+        setContextNotice('The response was interrupted. The partial answer is shown; retry before relying on it.');
       }
 
       if (!isCurrentConversation()) return;
@@ -247,7 +264,7 @@ const ChatSidebar: React.FC<{ sourceDesignId?: string }> = ({ sourceDesignId }) 
       const errorMessage: Message = {
         id: (Date.now() + 1).toString(),
         role: 'assistant',
-        content: error instanceof Error && (attachment || error.message === 'Anonymous chat limit reached. Please try again in a minute.')
+        content: error instanceof Error && (attachment || error instanceof ChatStreamError || error.message === 'Anonymous chat limit reached. Please try again in a minute.')
           ? error.message
           : 'Sorry, I encountered an error while processing your request.',
         timestamp: new Date(),
@@ -256,7 +273,7 @@ const ChatSidebar: React.FC<{ sourceDesignId?: string }> = ({ sourceDesignId }) 
       setStreamingCompletion('');
       if (attachment) setInputValue(prompt);
     } finally {
-      if (isCurrentConversation()) setIsLoading(false);
+      if (isCurrentConversation()) { setIsLoading(false); setChatPhase(null); }
     }
   };
 
@@ -422,7 +439,7 @@ const ChatSidebar: React.FC<{ sourceDesignId?: string }> = ({ sourceDesignId }) 
               <>
                 <div className="mt-3 p-3 bg-neutral-50 dark:bg-neutral-800 border border-teal-200 dark:border-teal-900 rounded-lg">
                   <p className="text-xs text-gray-700 dark:text-gray-300 leading-relaxed">
-                    <span className="font-semibold text-teal-800 dark:text-teal-200">Chat</span> uses the configured language model.
+                    <span className="font-semibold text-teal-800 dark:text-teal-200">Chat</span> retrieves architecture references, then asks the selected model. References do not include private uploads.
                   </p>
                 </div>
                 <div className="mt-2 p-3 bg-neutral-50 dark:bg-neutral-800 border border-sky-200 dark:border-sky-900 rounded-lg">
@@ -566,9 +583,9 @@ const ChatSidebar: React.FC<{ sourceDesignId?: string }> = ({ sourceDesignId }) 
                           {generationProgress?.score !== undefined && ` · Score ${generationProgress.score}/100`}
                         </span>
                       )}
-                      {isLoading && attachment && (
-                        <span className="text-sm text-gray-600 dark:text-gray-300">
-                          Reading attachment...
+                      {isLoading && chatPhase && (
+                        <span role="status" aria-live="polite" className="text-sm text-gray-600 dark:text-gray-300">
+                          {CHAT_PHASE_LABELS[chatPhase]} <span aria-hidden="true">{chatElapsed}s</span>
                         </span>
                       )}
                     </div>

@@ -9,7 +9,9 @@ function moduleUrl(source) {
   }).outputText;
   return `data:text/javascript;base64,${Buffer.from(javascript).toString('base64')}`;
 }
-const helperUrl = moduleUrl(await readFile(new URL('../lib/chatAttachments.ts', import.meta.url), 'utf8'));
+const streamUrl = moduleUrl(await readFile(new URL('../lib/chatStream.ts', import.meta.url), 'utf8'));
+const helperUrl = moduleUrl((await readFile(new URL('../lib/chatAttachments.ts', import.meta.url), 'utf8'))
+  .replace("'./chatStream'", JSON.stringify(streamUrl)));
 const { answerChatAttachment, validateChatAttachmentSelection } = await import(helperUrl);
 const historyUrl = moduleUrl(await readFile(new URL('../lib/chatHistory.ts', import.meta.url), 'utf8'));
 const { prepareChatHistory, isChatHistory } = await import(historyUrl);
@@ -133,4 +135,35 @@ test('proxy preserves retry information and rejects cross-origin uploads', async
   assert.equal(response.headers.get('Retry-After'), '12');
   assert.equal((await POST(upload(validForm(), { Origin: 'https://other.example' }))).status, 403);
   assert.equal(fetch.mock.callCount(), 1);
+});
+
+test('attachment client displays live phases without mixing them into its final answer', async (t) => {
+  const phases = [];
+  t.mock.method(globalThis, 'fetch', async (_url, options) => {
+    assert.equal(options.headers.Accept, 'text/event-stream');
+    return new Response('event: status\ndata: {"phase":"processing_attachment"}\n\n' +
+      'event: status\ndata: {"phase":"retrieving"}\n\n' +
+      'event: status\ndata: {"phase":"waiting"}\n\n' +
+      'event: status\ndata: {"phase":"responding"}\n\n' +
+      'data: Two chairs\n\ndata: [DONE]\n\n', { headers: { 'Content-Type': 'text/event-stream' } });
+  });
+  assert.equal(await answerChatAttachment('Question', image(), undefined, [], { onStatus: phase => phases.push(phase) }), 'Two chairs');
+  assert.deepEqual(phases, ['processing_attachment', 'retrieving', 'waiting', 'responding']);
+});
+
+test('attachment proxy returns progress immediately without buffering the upstream answer', async (t) => {
+  let upstream;
+  t.mock.method(globalThis, 'fetch', async (_url, options) => {
+    assert.equal(options.headers.Accept, 'text/event-stream');
+    assert.equal(options.headers.Cookie, undefined);
+    return new Response(new ReadableStream({ start(controller) { upstream = controller; } }), { headers: { 'Content-Type': 'text/event-stream' } });
+  });
+  const response = await POST(upload(validForm(), { Accept: 'text/event-stream' }));
+  assert.match(response.headers.get('Content-Type'), /text\/event-stream/);
+  const reader = response.body.getReader();
+  upstream.enqueue(new TextEncoder().encode('event: status\ndata: {"phase":"retrieving"}\n\n'));
+  const first = await reader.read();
+  assert.match(new TextDecoder().decode(first.value), /retrieving/);
+  upstream.close();
+  reader.releaseLock();
 });

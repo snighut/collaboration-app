@@ -1,9 +1,32 @@
-export async function* readChatStream(stream: ReadableStream<Uint8Array>): AsyncGenerator<string> {
+export const CHAT_PHASE_LABELS = {
+  connecting: 'Connecting...',
+  uploading: 'Uploading attachment...',
+  processing_attachment: 'Reading attachment...',
+  retrieving: 'Retrieving information...',
+  sending: 'Sending to model...',
+  waiting: 'Waiting for model response...',
+  responding: 'Responding...',
+} as const;
+export type ChatPhase = keyof typeof CHAT_PHASE_LABELS;
+const CHAT_ERRORS = {
+  retrieval_unavailable: 'Reference retrieval is unavailable. Please try again.',
+  inference_failed: 'The model could not finish the answer. Please try again.',
+  attachment_failed: 'The attachment could not be processed. Use a supported image or PDF of up to four pages.',
+};
+export class ChatStreamError extends Error {
+  constructor(code: keyof typeof CHAT_ERRORS = 'inference_failed') { super(CHAT_ERRORS[code]); this.name = 'ChatStreamError'; }
+}
+
+export async function* readChatStream(
+  stream: ReadableStream<Uint8Array>,
+  options: { onStatus?: (phase: ChatPhase) => void; requireDone?: boolean } = {},
+): AsyncGenerator<string> {
   const reader = stream.getReader();
   const decoder = new TextDecoder();
   let buffer = '';
   let dataLines: string[] = [];
   let finished = false;
+  let eventName = 'message';
 
   function* consumeLines(flush = false): Generator<string> {
     // Defer a trailing CR because the next chunk may complete a CRLF.
@@ -17,14 +40,33 @@ export async function* readChatStream(stream: ReadableStream<Uint8Array>): Async
 
     for (const line of lines) {
       if (line === '') {
+        const event = eventName;
+        eventName = 'message';
         if (dataLines.length === 0) continue;
         const content = dataLines.join('\n');
         dataLines = [];
+        if (event === 'status') {
+          let value: unknown;
+          try { value = JSON.parse(content); } catch { continue; }
+          if (value && typeof value === 'object' && 'phase' in value && typeof value.phase === 'string' &&
+              Object.hasOwn(CHAT_PHASE_LABELS, value.phase)) options.onStatus?.(value.phase as ChatPhase);
+          continue;
+        }
+        if (event === 'error') {
+          let value: unknown;
+          try { value = JSON.parse(content); } catch { throw new ChatStreamError(); }
+          const code = value && typeof value === 'object' && 'code' in value && typeof value.code === 'string' &&
+            Object.hasOwn(CHAT_ERRORS, value.code) ? value.code as keyof typeof CHAT_ERRORS : 'inference_failed';
+          throw new ChatStreamError(code);
+        }
+        if (event !== 'message') continue;
         if (content === '[DONE]') {
           finished = true;
           return;
         }
         yield content;
+      } else if (line.startsWith('event:')) {
+        eventName = line.slice(6).trim();
       } else if (line === 'data' || line.startsWith('data:')) {
         const content = line.slice(5);
         dataLines.push(content.startsWith(' ') ? content.slice(1) : content);
@@ -38,6 +80,7 @@ export async function* readChatStream(stream: ReadableStream<Uint8Array>): Async
       if (done) {
         buffer += decoder.decode();
         yield* consumeLines(true);
+        if (options.requireDone && !finished) throw new ChatStreamError();
         break;
       }
       buffer += decoder.decode(value, { stream: true });

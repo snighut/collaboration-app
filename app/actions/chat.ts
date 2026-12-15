@@ -25,6 +25,7 @@ export async function askMistral(
     headers: { 
       'Accept': 'text/event-stream',
       'Content-Type': 'application/json',
+      'X-Chat-Progress': '1',
       ...(accessToken ? { 'Authorization': `Bearer ${accessToken}` } : {}),
     },
     body: JSON.stringify({ prompt, provider, history }),
