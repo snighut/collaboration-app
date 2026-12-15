@@ -18,12 +18,11 @@ export async function saveDesign(payload: SaveDesignPayload, id: string, accessT
 
   const apiUrl = process.env.DESIGN_SERVICE_URL || 'http://design-service:3000';
   if (!id) {
-    console.error('Design ID is missing in payload:', payload);
+    console.error('Design ID is missing');
     return { success: false, error: 'Design ID is required for saving.' };
   }
 
   try {
-    console.log('Saving design ' + id + ' with payload:', payload);
     const response = await fetch(`${apiUrl}/api/v1/designs/${id}`, {
       method: 'PUT',
       headers: {
@@ -38,7 +37,6 @@ export async function saveDesign(payload: SaveDesignPayload, id: string, accessT
     }
 
     const data = await response.json();
-    console.log('Design saved successfully:', data);
     return { success: true, id: data.id };
   } catch (error: any) {
     return { success: false, error: error?.message || 'Unknown error' };
@@ -78,7 +76,6 @@ export async function getDesigns(accessToken?: string): Promise<DesignsResponse>
 
     const data = await response.json();
 
-    console.log('Fetched designs:', data);
     return {
       success: true,
       data: data.designs || data,
@@ -113,7 +110,6 @@ export async function getDesign(id: string, accessToken?: string): Promise<{ suc
       return { success: false, error: `API error on getDesign: ${response.status} ${response.statusText}` };
     }
     const data = await response.json();
-    console.log('Fetched design:', data);
     return { success: true, data };
   } catch (error: any) {
     return { success: false, error: error?.message || 'Unknown error' };
@@ -144,7 +140,6 @@ export async function updateDesignTitle(designId: string, payload: Partial<Desig
     }
 
     const data = await response.json();
-    console.log('Design title updated successfully:', data);
     return { success: true, data };
   } catch (error) {
     console.error('Error updating design title:', error);

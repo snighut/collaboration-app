@@ -17,6 +17,7 @@ export function designItemToCanvasObject(item: DesignItem): CanvasObject {
   return {
     name: item.name,
     displayName: item.displayName,
+    context: item.context,
     type: uidata.type || 'text',
     x: uidata.x || 0,
     y: uidata.y || 0,
@@ -41,6 +42,7 @@ export function canvasObjectToDesignItem(obj: CanvasObject): DesignItem {
     id: `temp-${obj.name}`,
     name: obj.name,
     displayName: obj.displayName,
+    context: obj.context,
     uidata: {
       type: obj.type,
       x: obj.x,

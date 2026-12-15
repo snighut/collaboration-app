@@ -81,6 +81,7 @@ export interface DesignItem {
   id: string;
   name: string;
   displayName?: string;
+  context?: Record<string, unknown> | null;
   uidata: UIData;
 }
 
@@ -163,6 +164,7 @@ export interface DesignGroup {
 export interface CanvasObject {
   name: string;
   displayName?: string;
+  context?: Record<string, unknown> | null;
   type: AssetType;
   x: number;
   y: number;

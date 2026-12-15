@@ -62,6 +62,55 @@ function browserStorage(t) {
   return records;
 }
 
+test('moving and saving a generated component preserves its mechanisms on reopen without logging them', async t => {
+  const context = {
+    purpose: 'Keep synthetic records durable',
+    mechanisms: ['PRIVATE_CONTEXT_CANARY: commit state and outbox atomically'],
+    limitations: 'One database commit boundary',
+    alternatives: 'Committed CDC',
+    scalingPlan: 'Measure write load first',
+  };
+  let stored = { ...fixture, items: [{ ...fixture.items[0], context }] };
+  t.mock.method(globalThis, 'fetch', async (_url, options) => {
+    if (options.method === 'PUT') stored = { ...stored, ...JSON.parse(options.body) };
+    return Response.json(stored);
+  });
+  const fetchDesign = () => getDesign(id, 'synthetic-owner-token');
+  const loaded = await loadCanvasDesign('context-roundtrip', fetchDesign, false);
+  assert.equal(loaded.success, true);
+  const moved = canvasReducer(loaded.data, {
+    type: 'UPDATE_OBJECT', name: 'db', updates: { x: 420 },
+  });
+  const saved = await saveDesign(transformToBackendSchema(moved), id, 'synthetic-owner-token');
+  assert.equal(saved.success, true);
+  const reopened = await loadCanvasDesign('context-roundtrip', fetchDesign, false);
+  assert.deepEqual(reopened.data.objects[0].context, context);
+  assert.equal(reopened.data.objects[0].x, 420);
+  assert.equal(JSON.stringify(console.log.mock.calls).includes('PRIVATE_CONTEXT_CANARY'), false);
+});
+
+test('older local caches regain missing component context without losing unsaved positions or adding deleted nodes', async t => {
+  browserStorage(t);
+  const key = getDesignCacheKey(id, 'synthetic-owner');
+  const context = { mechanisms: ['Check ownerId and revision before committing'] };
+  const cached = {
+    id, name: fixture.name, description: '', thumbnail: null,
+    objects: [{ name: 'db', type: 'database', x: 555, y: 80, width: 140, height: 100, content: 'Database', zIndex: 1 }],
+    connections: [], designGroups: [], x: 0, y: 0,
+  };
+  setDesignCache(key, cached);
+  const result = await loadCanvasDesign(key, async () => ({
+    success: true,
+    data: { ...fixture, items: [
+      { ...fixture.items[0], context },
+      { ...fixture.items[0], name: 'locally-deleted', context },
+    ] },
+  }));
+  assert.equal(result.data.objects.length, 1);
+  assert.equal(result.data.objects[0].x, 555);
+  assert.deepEqual(result.data.objects[0].context, context);
+});
+
 test('existing design read and list actions forward owner bearer auth while retaining anonymous public reads', async t => {
   const calls = [];
   t.mock.method(globalThis, 'fetch', async (url, options) => {
