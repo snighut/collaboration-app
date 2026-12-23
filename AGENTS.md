@@ -1,5 +1,33 @@
 # Agent instructions
 
+## Repository overview
+
+`collaboration-app` (`chronos-canvas`) is the Next.js + React Konva frontend for the `nighutlabs.dev` System Design Canvas platform, streaming AI chat with RAG/attachments, and stock analysis dashboard.
+
+- `app/`: Next.js App Router pages (`design/`, `mydesigns/`, `account/`, `login/`, `stockAnalysis/`) and server routes/actions (`app/api/`, `app/actions/`).
+- `components/`: Canvas (`CanvasTool.tsx`, `DraggableObject.tsx`, `ConnectionRenderer.tsx`, `DesignGroupRenderer.tsx`), chat (`ChatSidebar.tsx`, `PDFUploadButton.tsx`), auth, and `QuantDashboard.tsx`.
+- `lib/`: State and client/server helpers (`canvasReducer.ts`, `schemaTransform.ts`, `designCanvasLoad.ts`, `designGeneration.ts`, `chatStream.ts`, `chatAttachments.ts`, `supabaseClient.ts`, `supabaseServer.ts`, `stockAnalysis.ts`).
+- `tests/`: Node built-in test runner suites (`*.test.mjs`) covering chat streams, attachments, design access, and design generation streams.
+
+## Upstream services and contracts
+
+Server routes proxy to three backend services via `DESIGN_SERVICE_URL` (port `3000`), `LLM_SERVICE_URL` (port `3002`), and `QUANT_SERVICE_URL` (port `3000` in-cluster, `3004` local).
+
+- Preserve component mechanisms, context, and connection metadata through canvas load/save (`lib/schemaTransform.ts`, `lib/designCanvasLoad.ts`) — coordinate schema changes with `design-service` and `llm-service`.
+- Preserve truthful SSE chat and generation lifecycle events (`retrieving -> sending -> waiting -> responding`, sources, `[DONE]`) in `lib/chatStream.ts` and `lib/designGeneration.ts`.
+- Auth uses hosted Supabase (`NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`). Never pass a Supabase service-role or secret key into public frontend build args.
+
+## Commands and verification
+
+- Dev server: `npm run dev` (or use the `local-collab-stack` skill via `homelab-harness/homelab/run-local-collaboration.sh` to port-forward `lab` backends).
+- Build and lint: `npm run build` and `npm run lint`.
+- Unit tests: `node --test tests/*.test.mjs` (no `npm test` script is defined in `package.json`).
+
+## Guardrails
+
+- **Do not run `npm run force-push` or `scripts/deploy.sh` without explicit owner approval.** That script pushes Docker Hub images and commits directly to `fleet-infra` (`production`), whereas the live homelab deployment is pinned by immutable GHCR digest in `homelab-infrastructure/clusters/homelab/apps/collaboration-app.yaml` (`lab` namespace). Use the `deploy-platform-service` skill for deployments.
+- Do not commit Next.js build artifacts or local `.env.local` changes.
+
 <!-- portable-secret-safety:start -->
 ## Credential and diagnostic safety
 
