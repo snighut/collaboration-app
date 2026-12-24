@@ -11,7 +11,7 @@ export async function loadCanvasDesign(
   // A local draft is never evidence that the current viewer may read this record.
   const result = await fetchDesign();
   if (!result.success || !result.data) return { success: false, error: result.error || 'Design unavailable.' };
-  const cached = restoreCache && result.data.isOwner !== false ? getDesignCache<CanvasState>(cacheKey) : null;
+  const cached = restoreCache ? getDesignCache<CanvasState>(cacheKey) : null;
   if (cached && cached.id === result.data.id) {
     const savedItems = new Map(
       transformFromBackendSchema(result.data).objects.map(item => [item.name, item]),
