@@ -31,7 +31,10 @@ const PHASE_LABELS: Record<DesignGenerationProgress['phase'], string> = {
   validating: 'Checking requirements', refining: 'Refining saved draft', saving: 'Saving draft',
 };
 
-const ChatSidebar: React.FC<{ sourceDesignId?: string }> = ({ sourceDesignId }) => {
+const ChatSidebar: React.FC<{ sourceDesignId?: string; sourceDesignName?: string }> = ({
+  sourceDesignId,
+  sourceDesignName,
+}) => {
   const router = useRouter();
   const { session } = useAuth();
   const [isExpanded, setIsExpanded] = useState(false);
@@ -47,8 +50,11 @@ const ChatSidebar: React.FC<{ sourceDesignId?: string }> = ({ sourceDesignId }) 
   const [contextNotice, setContextNotice] = useState('');
   const [isInfoExpanded, setIsInfoExpanded] = useState(false);
   const [useQwen, setUseQwen] = useState(true);
+  const [includeDesignContext, setIncludeDesignContext] = useState(true);
+  const [selectedNodeName, setSelectedNodeName] = useState<string | null>(null);
   const [refinementSourceId, setRefinementSourceId] = useState<string | null>(null);
-  const refineAsNewDraft = isDesignId(sourceDesignId) && refinementSourceId === sourceDesignId;
+  const hasLoadedDesign = isDesignId(sourceDesignId);
+  const refineAsNewDraft = hasLoadedDesign && refinementSourceId === sourceDesignId;
   const [generationProgress, setGenerationProgress] = useState<DesignGenerationProgress | null>(null);
   const [generationNotice, setGenerationNotice] = useState('');
   const [lastSavedDraft, setLastSavedDraft] = useState<SavedDesignDraft | null>(null);
@@ -89,20 +95,39 @@ const ChatSidebar: React.FC<{ sourceDesignId?: string }> = ({ sourceDesignId }) 
     generationAbort.current?.abort();
     generationCancellation.current?.finish();
   }, []);
-  useEffect(() => { setRefinementSourceId(null); }, [sourceDesignId]);
+  useEffect(() => {
+    setRefinementSourceId(null);
+    setSelectedNodeName(null);
+    setIncludeDesignContext(true);
+  }, [sourceDesignId]);
   useEffect(() => {
     const handleAskAIEvent = (event: Event) => {
-      const detail = (event as CustomEvent<{ prompt?: string }>).detail;
+      const detail = (event as CustomEvent<{ prompt?: string; selectedNodeName?: string }>).detail;
       const prompt = typeof detail?.prompt === 'string' ? detail.prompt.trim() : '';
       if (!prompt) return;
+      if (typeof detail?.selectedNodeName === 'string' && detail.selectedNodeName.trim()) {
+        setSelectedNodeName(detail.selectedNodeName.trim());
+      }
+      setIncludeDesignContext(true);
       setIsExpanded(true);
       setInputValue(prompt);
       setTimeout(() => {
         inputRef.current?.focus();
       }, 60);
     };
+    const handleCanvasSelection = (event: Event) => {
+      const detail = (event as CustomEvent<{ selectedNodeName?: string | null }>).detail;
+      const next = typeof detail?.selectedNodeName === 'string' && detail.selectedNodeName.trim()
+        ? detail.selectedNodeName.trim()
+        : null;
+      setSelectedNodeName(next);
+    };
     window.addEventListener('nighutlabs:ask-ai', handleAskAIEvent as EventListener);
-    return () => window.removeEventListener('nighutlabs:ask-ai', handleAskAIEvent as EventListener);
+    window.addEventListener('nighutlabs:canvas-selection', handleCanvasSelection as EventListener);
+    return () => {
+      window.removeEventListener('nighutlabs:ask-ai', handleAskAIEvent as EventListener);
+      window.removeEventListener('nighutlabs:canvas-selection', handleCanvasSelection as EventListener);
+    };
   }, []);
   useEffect(() => {
     if (!isLoading) return;
@@ -249,6 +274,12 @@ const ChatSidebar: React.FC<{ sourceDesignId?: string }> = ({ sourceDesignId }) 
         useQwen ? 'qwen' : 'openai',
         session?.access_token,
         context.history,
+        hasLoadedDesign && includeDesignContext
+          ? {
+              designId: sourceDesignId,
+              ...(selectedNodeName ? { selectedNodeName } : {}),
+            }
+          : undefined,
       );
       if (!stream) throw new Error('No stream returned');
       let completion = '';
@@ -454,6 +485,38 @@ const ChatSidebar: React.FC<{ sourceDesignId?: string }> = ({ sourceDesignId }) 
               />
               <span>Use local Qwen for Chat</span>
             </label>
+            {hasLoadedDesign && (
+              <div className="mt-2 space-y-1.5">
+                <label className="flex items-center gap-2 text-xs text-gray-700 dark:text-gray-300">
+                  <input
+                    type="checkbox"
+                    checked={includeDesignContext}
+                    disabled={isBusy || Boolean(attachment)}
+                    onChange={(event) => setIncludeDesignContext(event.target.checked)}
+                    className="h-4 w-4 rounded border-gray-300 accent-teal-700 focus-visible:ring-2 focus-visible:ring-teal-500"
+                  />
+                  <span className="truncate">
+                    Include loaded design{sourceDesignName ? `: ${sourceDesignName}` : ' context'}
+                  </span>
+                </label>
+                {includeDesignContext && selectedNodeName && (
+                  <div className="flex items-center gap-1.5 pl-6 text-[11px] text-teal-700 dark:text-teal-300">
+                    <span className="truncate rounded-md bg-teal-50 dark:bg-teal-900/40 border border-teal-200 dark:border-teal-800 px-2 py-0.5">
+                      Focus node: {selectedNodeName}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setSelectedNodeName(null)}
+                      disabled={isBusy}
+                      aria-label="Clear focused node"
+                      className="rounded p-0.5 text-gray-400 hover:text-gray-700 dark:hover:text-gray-200 disabled:opacity-50"
+                    >
+                      <X size={12} aria-hidden="true" />
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
             <button
               onClick={() => setIsInfoExpanded(!isInfoExpanded)}
               aria-expanded={isInfoExpanded}

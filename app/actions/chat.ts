@@ -16,10 +16,18 @@ export async function askMistral(
   provider: ChatProvider = 'qwen',
   accessToken?: string,
   history: ChatHistoryMessage[] = [],
+  options?: {
+    designId?: string;
+    selectedNodeName?: string;
+  },
 ) {
   // Use an env var that changes based on where the app is running
   const LLM_SERVICE_URL = process.env.LLM_SERVICE_URL || 'http://localhost:3002';
   
+  const body: Record<string, unknown> = { prompt, provider, history };
+  if (options?.designId) body.designId = options.designId;
+  if (options?.selectedNodeName) body.selectedNodeName = options.selectedNodeName;
+
   const res = await fetch(`${LLM_SERVICE_URL}/api/v1/llm/stream`, {
     method: 'POST',
     headers: { 
@@ -28,7 +36,7 @@ export async function askMistral(
       'X-Chat-Progress': '1',
       ...(accessToken ? { 'Authorization': `Bearer ${accessToken}` } : {}),
     },
-    body: JSON.stringify({ prompt, provider, history }),
+    body: JSON.stringify(body),
     cache: 'no-store',
   });
 
