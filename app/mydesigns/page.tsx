@@ -225,7 +225,7 @@ function MyDesigns() {
       <main className="pt-24 px-4 sm:px-8 pb-16">
         <div className="max-w-7xl mx-auto">
           {/* Stats Bar */}
-          <div className="mb-8 flex flex-wrap items-center gap-4">
+          <div className="mb-8 flex gap-4">
             <div className="flex items-center gap-4 bg-white/90 dark:bg-slate-900/80 px-6 py-4 rounded-xl border border-teal-200/80 dark:border-teal-900 shadow-sm shadow-teal-900/5">
               <span className="flex h-11 w-11 items-center justify-center rounded-xl bg-teal-100 text-teal-700 dark:bg-teal-500/15 dark:text-teal-300">
                 <Grid3x3 size={22} aria-hidden="true" />
@@ -235,12 +235,6 @@ function MyDesigns() {
                 <p data-testid="total-design-count" className="text-2xl font-bold tabular-nums text-teal-800 dark:text-teal-200">{designs.length}</p>
               </div>
             </div>
-            {!authLoading && !session && designs.length > 0 && (
-              <div className="inline-flex items-center gap-2 rounded-xl border border-sky-200/80 dark:border-slate-700 bg-white/90 dark:bg-slate-900/80 px-4 py-2.5 text-xs font-medium text-slate-600 dark:text-slate-300">
-                <Globe size={14} className="text-teal-600 dark:text-teal-400" aria-hidden="true" />
-                <span>Public Showcase · Click any architecture to inspect interactively (read-only)</span>
-              </div>
-            )}
           </div>
 
           {/* Loading State */}
