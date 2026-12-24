@@ -34,6 +34,7 @@ interface NodeInspectorDrawerProps {
   onClose: () => void;
   onSelectNode: (name: string) => void;
   onUpdateRuntimeSpec: (nodeName: string, nextSpec: NodeRuntimeSpec) => void;
+  readOnly?: boolean;
   onAskAI: (prompt: string, selectedNodeName?: string) => void;
   isOutageSimulated?: boolean;
   onToggleOutage?: (nodeName: string) => void;
@@ -55,6 +56,7 @@ const NodeInspectorDrawer: React.FC<NodeInspectorDrawerProps> = ({
   onClose,
   onSelectNode,
   onUpdateRuntimeSpec,
+  readOnly = false,
   onAskAI,
   isOutageSimulated = false,
   onToggleOutage,
@@ -114,6 +116,7 @@ const NodeInspectorDrawer: React.FC<NodeInspectorDrawerProps> = ({
   };
 
   const updateSpecField = <K extends keyof NodeRuntimeSpec>(field: K, value: NodeRuntimeSpec[K]) => {
+    if (readOnly) return;
     onUpdateRuntimeSpec(node.name, {
       ...details.runtimeSpec,
       [field]: value,
@@ -488,12 +491,12 @@ const NodeInspectorDrawer: React.FC<NodeInspectorDrawerProps> = ({
               </div>
             )}
 
-            {/* Editable Runtime Knobs */}
+            {/* Runtime Knobs */}
             <section className="rounded-xl border border-gray-200 dark:border-neutral-800 bg-gray-50/80 dark:bg-neutral-800/40 p-3 space-y-2">
               <div className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-gray-500 dark:text-gray-400">
-                <Cpu size={12} /> Runtime Spec (persisted on save)
+                <Cpu size={12} /> {readOnly ? 'Runtime Spec (read-only)' : 'Runtime Spec (persisted on save)'}
               </div>
-              <div className="grid grid-cols-3 gap-2">
+              <fieldset disabled={readOnly} className="grid grid-cols-3 gap-2 disabled:opacity-75">
                 <label className="block">
                   <span className="text-[10px] text-gray-500 dark:text-gray-400">Replicas</span>
                   <input
@@ -556,7 +559,7 @@ const NodeInspectorDrawer: React.FC<NodeInspectorDrawerProps> = ({
                     className="mt-0.5 w-full px-2 py-1 text-xs rounded-md border border-gray-300 dark:border-neutral-700 bg-white dark:bg-neutral-900"
                   />
                 </label>
-              </div>
+              </fieldset>
             </section>
 
             {/* Generated IaC Code Block */}

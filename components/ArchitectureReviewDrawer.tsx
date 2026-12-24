@@ -51,6 +51,7 @@ interface ArchitectureReviewDrawerProps {
   pricingProfile: PricingProfileId;
   pricingCatalog?: PricingCatalog;
   initialTab: ReviewDrawerTab;
+  readOnly?: boolean;
   onClose: () => void;
   onFocusNode: (nodeName: string) => void;
   onAskAI: (prompt: string, selectedNodeName?: string) => void;
@@ -93,6 +94,7 @@ const ArchitectureReviewDrawer: React.FC<ArchitectureReviewDrawerProps> = ({
   pricingProfile,
   pricingCatalog = DEFAULT_PRICING_CATALOG,
   initialTab,
+  readOnly = false,
   onClose,
   onFocusNode,
   onAskAI,
@@ -336,9 +338,11 @@ const ArchitectureReviewDrawer: React.FC<ArchitectureReviewDrawerProps> = ({
           <div className="space-y-3">
             <div className="flex items-center justify-between gap-2">
               <p className="text-[11px] text-gray-600 dark:text-gray-400">
-                Create, edit, or delete ADRs (persisted on canvas Save).
+                {readOnly
+                  ? 'Architecture Decision Records for this design (read-only).'
+                  : 'Create, edit, or delete ADRs (persisted on canvas Save).'}
               </p>
-              {!adrForm && (
+              {!readOnly && !adrForm && (
                 <button
                   type="button"
                   onClick={() => setAdrForm({ ...EMPTY_ADR_DRAFT })}
@@ -350,7 +354,7 @@ const ArchitectureReviewDrawer: React.FC<ArchitectureReviewDrawerProps> = ({
               )}
             </div>
 
-            {adrForm && (
+            {!readOnly && adrForm && (
               <div
                 data-testid="adr-editor-form"
                 className="rounded-xl border border-teal-300 dark:border-teal-800 bg-teal-50/40 dark:bg-teal-950/25 p-3 space-y-2.5"
@@ -455,7 +459,9 @@ const ArchitectureReviewDrawer: React.FC<ArchitectureReviewDrawerProps> = ({
 
             {adrs.length === 0 ? (
               <div className="rounded-xl border border-dashed border-gray-300 dark:border-neutral-700 p-4 text-center text-gray-500 dark:text-gray-400">
-                No ADRs yet. Click <strong>+ Add ADR</strong> to document an architecture decision.
+                {readOnly
+                  ? 'No Architecture Decision Records documented for this design.'
+                  : <>No ADRs yet. Click <strong>+ Add ADR</strong> to document an architecture decision.</>}
               </div>
             ) : (
               adrs.map((adr) => (
@@ -506,35 +512,39 @@ const ArchitectureReviewDrawer: React.FC<ArchitectureReviewDrawerProps> = ({
                   )}
                   <div className="pt-1 flex items-center justify-between gap-2">
                     <div className="flex items-center gap-1">
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setAdrForm({
-                            id: adr.isCustom ? adr.id : undefined,
-                            title: adr.title,
-                            nodeName: adr.nodeName || '',
-                            status: adr.status,
-                            decision: adr.decision,
-                            rationale: adr.rationale,
-                            alternatives: adr.alternatives,
-                            revisitTrigger: adr.revisitTrigger,
-                          })
-                        }
-                        aria-label={`Edit ${adr.id}`}
-                        className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-gray-300 dark:border-neutral-700 text-[11px] text-gray-700 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-neutral-800"
-                      >
-                        <Pencil size={11} />
-                        <span>Edit</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => onDeleteADR(adr)}
-                        aria-label={`Delete ${adr.id}`}
-                        className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-red-200 dark:border-red-900/60 text-[11px] text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40"
-                      >
-                        <Trash2 size={11} />
-                        <span>Delete</span>
-                      </button>
+                      {!readOnly && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setAdrForm({
+                                id: adr.isCustom ? adr.id : undefined,
+                                title: adr.title,
+                                nodeName: adr.nodeName || '',
+                                status: adr.status,
+                                decision: adr.decision,
+                                rationale: adr.rationale,
+                                alternatives: adr.alternatives,
+                                revisitTrigger: adr.revisitTrigger,
+                              })
+                            }
+                            aria-label={`Edit ${adr.id}`}
+                            className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-gray-300 dark:border-neutral-700 text-[11px] text-gray-700 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-neutral-800"
+                          >
+                            <Pencil size={11} />
+                            <span>Edit</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => onDeleteADR(adr)}
+                            aria-label={`Delete ${adr.id}`}
+                            className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-red-200 dark:border-red-900/60 text-[11px] text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40"
+                          >
+                            <Trash2 size={11} />
+                            <span>Delete</span>
+                          </button>
+                        </>
+                      )}
                     </div>
                     <button
                       type="button"
@@ -616,7 +626,11 @@ const ArchitectureReviewDrawer: React.FC<ArchitectureReviewDrawerProps> = ({
 
             <p className="text-[11px] text-gray-500 dark:text-gray-400 flex items-center gap-1.5">
               <Cpu size={13} className="shrink-0" />
-              <span>Override any component&apos;s monthly `$` below (e.g. SaaS/API token spend) or tune replicas/GPUs in its Inspector.</span>
+              <span>
+                {readOnly
+                  ? 'Estimated monthly compute & storage breakdown by component.'
+                  : 'Override any component\'s monthly `$` below (e.g. SaaS/API token spend) or tune replicas/GPUs in its Inspector.'}
+              </span>
             </p>
 
             <div className="space-y-1.5">
@@ -637,7 +651,7 @@ const ArchitectureReviewDrawer: React.FC<ArchitectureReviewDrawerProps> = ({
                         {item.displayName}
                       </button>
 
-                      {isEditing ? (
+                      {!readOnly && isEditing ? (
                         <div className="flex items-center gap-1 shrink-0">
                           <span className="text-gray-400">$</span>
                           <input
@@ -681,28 +695,32 @@ const ArchitectureReviewDrawer: React.FC<ArchitectureReviewDrawerProps> = ({
                           <span className="font-mono font-bold text-teal-700 dark:text-teal-300">
                             ${item.monthlyUsd.toLocaleString()}/mo
                           </span>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setEditingCostNode(item.nodeName);
-                              setCostDraftValue(String(item.monthlyUsd));
-                            }}
-                            title="Set custom monthly cost"
-                            aria-label={`Edit monthly cost for ${item.displayName}`}
-                            className="p-1 rounded hover:bg-gray-100 dark:hover:bg-neutral-800 text-gray-500"
-                          >
-                            <Pencil size={11} />
-                          </button>
-                          {item.isCustomCost && (
-                            <button
-                              type="button"
-                              onClick={() => onUpdateNodeCostOverride(item.nodeName, null)}
-                              title="Reset to auto-calculated cost"
-                              aria-label={`Reset cost for ${item.displayName}`}
-                              className="p-1 rounded hover:bg-gray-100 dark:hover:bg-neutral-800 text-gray-500"
-                            >
-                              <RotateCcw size={11} />
-                            </button>
+                          {!readOnly && (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setEditingCostNode(item.nodeName);
+                                  setCostDraftValue(String(item.monthlyUsd));
+                                }}
+                                title="Set custom monthly cost"
+                                aria-label={`Edit monthly cost for ${item.displayName}`}
+                                className="p-1 rounded hover:bg-gray-100 dark:hover:bg-neutral-800 text-gray-500"
+                              >
+                                <Pencil size={11} />
+                              </button>
+                              {item.isCustomCost && (
+                                <button
+                                  type="button"
+                                  onClick={() => onUpdateNodeCostOverride(item.nodeName, null)}
+                                  title="Reset to auto-calculated cost"
+                                  aria-label={`Reset cost for ${item.displayName}`}
+                                  className="p-1 rounded hover:bg-gray-100 dark:hover:bg-neutral-800 text-gray-500"
+                                >
+                                  <RotateCcw size={11} />
+                                </button>
+                              )}
+                            </>
                           )}
                         </div>
                       )}
