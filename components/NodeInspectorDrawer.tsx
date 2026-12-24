@@ -63,6 +63,10 @@ const NodeInspectorDrawer: React.FC<NodeInspectorDrawerProps> = ({
   const componentDef = ARCHITECTURE_COMPONENTS[node.type as keyof typeof ARCHITECTURE_COMPONENTS];
   const accentColor = node.borderColor || componentDef?.color || '#3B82F6';
 
+  useEffect(() => {
+    setCopied(false);
+  }, [node.name]);
+
   const generatedSpec = useMemo(() => {
     if (specFormat === 'kubernetes') {
       return generateKubernetesManifest(details, 'preview');

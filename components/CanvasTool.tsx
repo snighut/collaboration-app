@@ -66,6 +66,12 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, refres
   const [activeName, setActiveName] = useState<string | null>(null);
   const [inspectedNodeName, setInspectedNodeName] = useState<string | null>(null);
   const [activeGroupId, setActiveGroupId] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!activeName) {
+      setInspectedNodeName(null);
+    }
+  }, [activeName]);
   const [activeConnectionIndex, setActiveConnectionIndex] = useState<number | null>(null);
   const [selectedColor, setSelectedColor] = useState('#4ECDC4');
   const [selectedConnectionType, setSelectedConnectionType] = useState<ConnectionType>(ConnectionType.DEFAULT);
@@ -1910,6 +1916,11 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, refres
                     setTextInputPosition(null);
                   }
                   setActiveName(obj.name);
+                  if (inspectedNodeName) {
+                    setInspectedNodeName(
+                      obj.type in ARCHITECTURE_COMPONENTS ? obj.name : null,
+                    );
+                  }
                   setActiveGroupId(null);
                   setActiveConnectionIndex(null);
                 }}
