@@ -283,7 +283,11 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, onAcce
       setLoadedCacheKey(localCacheKey);
       setLoading(false);
     } else {
-      loadCanvasDesign(localCacheKey, () => getDesign(designId, session?.access_token), !refreshCanvas)
+      loadCanvasDesign(
+        localCacheKey,
+        () => getDesign(designId, session?.access_token),
+        Boolean(session?.access_token) && !refreshCanvas,
+      )
         .then((result) => {
           if (!current) return;
           if (result.success && result.data) {
@@ -318,11 +322,11 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, onAcce
         isPublic: Boolean(canvasState.isPublic),
       });
     }
-    // Only cache if canvas has objects or connections
-    if ((canvasState.objects && canvasState.objects.length > 0) || (canvasState.connections && canvasState.connections.length > 0)) {
+    // Never persist local edits to browser cache for read-only showcase viewers
+    if (!isReadOnlyShowcase && ((canvasState.objects && canvasState.objects.length > 0) || (canvasState.connections && canvasState.connections.length > 0))) {
       setDesignCache(localCacheKey, canvasState);
     }
-  }, [canvasState, onTitleChange, onAccessChange, authLoading, loadedCacheKey, localCacheKey, session?.access_token]);
+  }, [canvasState, onTitleChange, onAccessChange, authLoading, loadedCacheKey, localCacheKey, session?.access_token, isReadOnlyShowcase]);
 
   // Save handler      
   const handleSave = async () => {
@@ -1240,7 +1244,8 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, onAcce
         </button>
       </div>
       )}
-      {/* Left Panel: Architecture Components */}
+      {/* Left Panel: Architecture Components (hidden on read-only showcase) */}
+      {!isReadOnlyShowcase && (
       <aside className={`w-full md:w-1/5 md:min-w-[300px] ${mobilePanelExpanded ? 'h-[40%]' : 'h-auto'} md:h-full bg-gray-50 dark:bg-neutral-800 border-r border-gray-200 dark:border-neutral-700 flex flex-col transition-all duration-300`}>
         {/* Mobile Toggle Header */}
         <button
@@ -1859,12 +1864,14 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, onAcce
         </div>
         </div>
       </aside>
+      )}
 
-      {/* Right: Canvas (80%) */}
+      {/* Right: Canvas */}
       <section 
         ref={containerRef}
-        className="w-full md:w-4/5 flex-1 md:h-full relative bg-[radial-gradient(#e5e7eb_1px,transparent_1px)] dark:bg-[radial-gradient(#475569_1px,transparent_1px)] [background-size:20px_20px] overflow-hidden"
+        className={`w-full ${isReadOnlyShowcase ? '' : 'md:w-4/5'} flex-1 md:h-full relative bg-[radial-gradient(#e5e7eb_1px,transparent_1px)] dark:bg-[radial-gradient(#475569_1px,transparent_1px)] [background-size:20px_20px] overflow-hidden`}
       >
+        {!isReadOnlyShowcase && (
         <div className="absolute top-4 right-4 flex gap-2 z-[1001]">
            {(activeName || activeGroupId || activeConnectionIndex !== null) && (
               <button 
@@ -1884,6 +1891,7 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, onAcce
               </button>
            )}
         </div>
+        )}
         
         {/* Top-Center Floating Canvas Intelligence Bar */}
         {canvasState.objects.length > 0 && (
@@ -1916,7 +1924,7 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, onAcce
                   </option>
                 ))}
               </select>
-              {activeFlow && !activeFlow.synthetic && (
+              {!isReadOnlyShowcase && activeFlow && !activeFlow.synthetic && (
                 <button
                   type="button"
                   onClick={() => {
@@ -1940,6 +1948,7 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, onAcce
                   <Pencil size={11} />
                 </button>
               )}
+              {!isReadOnlyShowcase && (
               <button
                 type="button"
                 onClick={() => {
@@ -1962,6 +1971,7 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, onAcce
                 <Plus size={11} />
                 <span>Flow</span>
               </button>
+              )}
             </div>
 
             {/* C4 Abstraction Zoom Toggle */}
@@ -2662,6 +2672,7 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, onAcce
                 setActiveConnectionIndex(null);
               }}
               onUpdateRuntimeSpec={(nodeName: string, nextSpec: NodeRuntimeSpec) => {
+                if (isReadOnlyShowcase) return;
                 const targetObj = canvasState.objects.find((o) => o.name === nodeName);
                 if (!targetObj) return;
                 const existingContext =
@@ -2675,6 +2686,7 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, onAcce
                   },
                 });
               }}
+              readOnly={isReadOnlyShowcase}
               onAskAI={(prompt: string, selectedNodeName?: string) => {
                 setInspectedNodeName(null);
                 window.dispatchEvent(
@@ -2700,6 +2712,7 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, onAcce
             pricingProfile={pricingProfile}
             pricingCatalog={pricingCatalog}
             initialTab={reviewDrawerTab}
+            readOnly={isReadOnlyShowcase}
             onClose={() => setReviewDrawerTab(null)}
             onFocusNode={(nodeName) => {
               setC4View('components');
@@ -2716,11 +2729,13 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, onAcce
               );
             }}
             onSaveADR={(input) => {
+              if (isReadOnlyShowcase) return;
               const nextContext = upsertCustomADR(canvasState.context, input);
               dispatch({ type: 'SET_STATE', payload: { context: nextContext } });
               toast.success(`Saved ADR "${input.title.trim()}". Click Save to persist.`);
             }}
             onDeleteADR={(adr) => {
+              if (isReadOnlyShowcase) return;
               const nextContext = deleteADR(canvasState.context, adr);
               dispatch({ type: 'SET_STATE', payload: { context: nextContext } });
               toast.success(`Removed ${adr.id}. Click Save to persist.`);
@@ -2733,6 +2748,7 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, onAcce
               dispatch({ type: 'SET_STATE', payload: { context: nextContext } });
             }}
             onUpdateNodeCostOverride={(nodeName, overrideUsd) => {
+              if (isReadOnlyShowcase) return;
               const targetObj = canvasState.objects.find((o) => o.name === nodeName);
               if (!targetObj) return;
               const existingContext =
@@ -2761,7 +2777,7 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, onAcce
           />
         )}
         {/* Right-side Manual Flow Builder Drawer */}
-        {flowDraft && (
+        {!isReadOnlyShowcase && flowDraft && (
           <FlowEditorDrawer
             draft={flowDraft}
             editingFlowName={editingFlowName}
