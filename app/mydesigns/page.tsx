@@ -248,11 +248,14 @@ function MyDesigns() {
                 >
                 {/* Thumbnail */}
                 <div className="aspect-square bg-sky-50 dark:bg-neutral-900 relative overflow-hidden">
-                  {design.thumbnail ? (
+                  {design.thumbnail || (design.items && design.items.length > 0) ? (
                     <DesignThumbnail
                       src={design.thumbnail}
                       alt={design.name}
                       accessToken={session?.access_token}
+                      items={design.items}
+                      connections={design.connections}
+                      designGroups={design.designGroups}
                       className="w-full h-full object-cover motion-safe:group-hover:scale-105 motion-safe:transition-transform duration-300"
                     />
                   ) : (
@@ -355,11 +358,14 @@ function MyDesigns() {
                   <div className="flex items-center gap-4">
                     {/* Thumbnail */}
                     <div className="w-20 h-20 rounded-lg bg-sky-50 dark:bg-neutral-900 overflow-hidden shrink-0">
-                      {design.thumbnail ? (
+                      {design.thumbnail || (design.items && design.items.length > 0) ? (
                         <DesignThumbnail
                           src={design.thumbnail}
                           alt={design.name}
                           accessToken={session?.access_token}
+                          items={design.items}
+                          connections={design.connections}
+                          designGroups={design.designGroups}
                           className="w-full h-full object-cover motion-safe:group-hover:scale-105 motion-safe:transition-transform duration-300"
                         />
                       ) : (

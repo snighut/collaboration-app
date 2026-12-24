@@ -2,7 +2,7 @@ import React, { useState, useRef, useCallback, useReducer } from 'react';
 import { Stage, Layer, Line } from 'react-konva';
 import { AssetType, CanvasObject, Connection } from '../types';
 import { COLORS, SVG_ASSETS, ARCHITECTURE_COMPONENTS } from '../constants';
-import { Star, Palette, Trash2, Layers, Network, Server, Database, Cloud, Cpu, HardDrive, Globe, Smartphone, Monitor, Shield, Activity, Plus, ChevronDown, ChevronUp, ZoomIn, ZoomOut, RotateCcw, Info } from 'lucide-react';
+import { Star, Palette, Trash2, Layers, Network, Server, Database, Cloud, Cpu, HardDrive, Globe, Smartphone, Monitor, Shield, Activity, Plus, ChevronDown, ChevronUp, ZoomIn, ZoomOut, RotateCcw } from 'lucide-react';
 import { useAuth } from './AuthProvider';
 import AuthProviders from './AuthProviders';
 import { toast } from 'sonner';
@@ -255,13 +255,13 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, refres
             toast.success('Design and thumbnail saved successfully!');
           } else {
             // Design saved but thumbnail upload failed - still consider it a success
-            toast.success('Design saved! (Thumbnail upload failed)');
-            console.error('Thumbnail upload failed:', uploadResult.error);
+            toast.success('Design saved! (Thumbnail upload skipped)');
+            console.warn('Thumbnail upload skipped:', uploadResult.error);
           }
         } catch (thumbnailError) {
           if (!isCurrentSave()) return;
           // Design saved but thumbnail generation failed - still consider it a success
-          console.error('Failed to generate/upload thumbnail:', thumbnailError);
+          console.warn('Failed to generate/upload thumbnail:', thumbnailError);
           toast.success('Design saved! (Thumbnail generation failed)');
         }
       } else {
@@ -2075,24 +2075,6 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, refres
             />
           );
         })()}
-        {/* Floating quick-open Info button when a node is selected */}
-        {activeName && !inspectedNodeName && (() => {
-          const selectedObj = canvasState.objects.find((o) => o.name === activeName);
-          if (!selectedObj || !(selectedObj.type in ARCHITECTURE_COMPONENTS)) return null;
-          return (
-            <button
-              type="button"
-              onClick={() => setInspectedNodeName(selectedObj.name)}
-              aria-label={`Inspect ${selectedObj.displayName || selectedObj.name}`}
-              data-testid="open-node-inspector-btn"
-              className="fixed bottom-5 left-1/2 -translate-x-1/2 z-30 inline-flex items-center gap-2 px-4 py-2 rounded-full bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold shadow-xl border border-blue-400/50 transition-all"
-            >
-              <Info size={14} />
-              <span>Inspect {selectedObj.displayName || selectedObj.name}</span>
-            </button>
-          );
-        })()}
-
         {/* Right-side Node Inspector Flyout */}
         {inspectedNodeName && (() => {
           const inspectedObj = canvasState.objects.find((o) => o.name === inspectedNodeName);
