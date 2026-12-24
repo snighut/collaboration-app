@@ -2,7 +2,7 @@ import React, { useState, useRef, useCallback, useReducer, useMemo } from 'react
 import { Stage, Layer, Line, Rect, Text as KonvaText, Group as KonvaGroup, Arrow as KonvaArrow } from 'react-konva';
 import { AssetType, CanvasObject, Connection } from '../types';
 import { COLORS, SVG_ASSETS, ARCHITECTURE_COMPONENTS } from '../constants';
-import { Star, Palette, Trash2, Layers, Network, Server, Database, Cloud, Cpu, HardDrive, Globe, Smartphone, Monitor, Shield, Activity, Plus, ChevronDown, ChevronUp, ZoomIn, ZoomOut, RotateCcw, GitBranch, Scale, DollarSign, FileCode2, ZapOff, X, Boxes, Workflow, Pencil } from 'lucide-react';
+import { Star, Palette, Trash2, Layers, Network, Server, Database, Cloud, Cpu, HardDrive, Globe, Smartphone, Monitor, Shield, Activity, Plus, ChevronDown, ChevronUp, ZoomIn, ZoomOut, RotateCcw, GitBranch, Scale, FileCode2, ZapOff, X, Boxes, Workflow, Pencil } from 'lucide-react';
 import { useAuth } from './AuthProvider';
 import AuthProviders from './AuthProviders';
 import { toast } from 'sonner';
@@ -15,9 +15,7 @@ import ArchitectureReviewDrawer, { type ReviewDrawerTab } from './ArchitectureRe
 import FlowEditorDrawer from './FlowEditorDrawer';
 import type { NodeRuntimeSpec } from '../lib/nodeInspector';
 import {
-  DEFAULT_PRICING_CATALOG,
   extractCanvasFlows,
-  estimateArchitectureCost,
   simulateNodeOutage,
   extractArchitectureADRs,
   getConnectionEndpoints,
@@ -25,14 +23,11 @@ import {
   deleteCanvasFlow,
   upsertCustomADR,
   deleteADR,
-  resolvePricingProfile,
   isArchNode,
   type ManualFlowDraft,
-  type PricingCatalog,
-  type PricingProfileId,
 } from '../lib/architectureAnalysis';
 import { Save } from 'lucide-react';
-import { saveDesign, getDesign, getPricingCatalog } from '../app/actions/designs';
+import { saveDesign, getDesign } from '../app/actions/designs';
 import { uploadThumbnail } from '../app/actions/uploadThumbnail';
 import { generateThumbnailFromStage } from '../lib/thumbnailGenerator';
 
@@ -93,23 +88,6 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, onAcce
   const [reviewDrawerTab, setReviewDrawerTab] = useState<ReviewDrawerTab | null>(null);
   const [flowDraft, setFlowDraft] = useState<ManualFlowDraft | null>(null);
   const [editingFlowName, setEditingFlowName] = useState<string | null>(null);
-  const [pricingCatalog, setPricingCatalog] = useState<PricingCatalog>(DEFAULT_PRICING_CATALOG);
-
-  useEffect(() => {
-    let active = true;
-    getPricingCatalog()
-      .then((res) => {
-        if (active && res.success && res.data) {
-          setPricingCatalog(res.data);
-        }
-      })
-      .catch(() => {
-        // Retain fallback pricing catalog when backend is unreachable.
-      });
-    return () => {
-      active = false;
-    };
-  }, []);
 
   const anyRightDrawerOpen = Boolean(reviewDrawerTab || inspectedNodeName || flowDraft);
 
@@ -151,20 +129,6 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, onAcce
     });
     return { nodeSet, edgeSet, stepMap };
   }, [flowDraft, canvasState.connections]);
-  const pricingProfile: PricingProfileId = useMemo(
-    () => resolvePricingProfile(canvasState.context?.pricingProfile, pricingCatalog).id,
-    [canvasState.context?.pricingProfile, pricingCatalog],
-  );
-  const costEstimate = useMemo(
-    () =>
-      estimateArchitectureCost(
-        canvasState.objects,
-        canvasState.connections,
-        pricingProfile,
-        pricingCatalog,
-      ),
-    [canvasState.objects, canvasState.connections, pricingProfile, pricingCatalog],
-  );
   const adrs = useMemo(
     () => extractArchitectureADRs(canvasState.objects, canvasState.connections, canvasState.context),
     [canvasState.objects, canvasState.connections, canvasState.context],
@@ -1938,10 +1902,10 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, onAcce
         {canvasState.objects.length > 0 && (
           <div
             data-testid="canvas-intelligence-bar"
-            className={`absolute top-3 z-30 flex flex-wrap items-center gap-1.5 px-2.5 py-1.5 rounded-2xl bg-white/90 dark:bg-neutral-900/90 backdrop-blur-md border border-gray-200 dark:border-neutral-700 shadow-lg text-[11px] transition-all ${
+            className={`absolute top-3 z-30 flex flex-wrap items-center gap-1.5 px-2.5 py-1.5 rounded-2xl bg-white/90 dark:bg-neutral-900/90 backdrop-blur-md border border-gray-200 dark:border-neutral-700 shadow-lg text-[11px] w-max transition-all ${
               anyRightDrawerOpen
-                ? 'left-4 max-w-[calc(100%-540px)] justify-start'
-                : 'left-1/2 -translate-x-1/2 max-w-[calc(100%-220px)] justify-center'
+                ? 'left-4 max-w-[calc(100%-536px)] justify-start'
+                : 'left-1/2 -translate-x-1/2 max-w-[calc(100%-96px)] justify-center'
             }`}
           >
             {/* Interactive Flow Walkthrough Selector + Manual Flow Builder */}
@@ -2061,25 +2025,6 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, onAcce
             >
               <Scale size={13} />
               <span>ADRs</span>
-            </button>
-
-            {/* Live Cloud Cost & GPU Pill */}
-            <button
-              type="button"
-              onClick={() => {
-                setInspectedNodeName(null);
-                setFlowDraft(null);
-                setEditingFlowName(null);
-                setReviewDrawerTab((t) => (t === 'cost' ? null : 'cost'));
-              }}
-              className="inline-flex items-center gap-1 px-2 py-1 rounded-lg font-mono font-semibold text-teal-700 dark:text-teal-300 bg-teal-50 dark:bg-teal-950/50 hover:bg-teal-100 dark:hover:bg-teal-900/50 transition-colors"
-              title="Rough-Order Monthly Cloud & GPU Cost Estimate"
-            >
-              <DollarSign size={12} />
-              <span>
-                ~${costEstimate.monthlyUsd >= 1000 ? `${(costEstimate.monthlyUsd / 1000).toFixed(1)}k` : costEstimate.monthlyUsd}/mo
-                {costEstimate.totalGpus > 0 ? ` · ${costEstimate.totalGpus} GPU` : ''}
-              </span>
             </button>
 
             {/* Export RFC / Mermaid / Terraform */}
@@ -2714,7 +2659,7 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, onAcce
             />
           );
         })()}
-        {/* Right-side Architecture Review Workbench Drawer (Health Linter, ADRs, Cost, Export) */}
+        {/* Right-side Architecture Review Workbench Drawer (ADRs, Export) */}
         {reviewDrawerTab && (
           <ArchitectureReviewDrawer
             designName={canvasState.name}
@@ -2722,10 +2667,7 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, onAcce
             objects={canvasState.objects}
             connections={canvasState.connections}
             designGroups={canvasState.designGroups || []}
-            cost={costEstimate}
             adrs={adrs}
-            pricingProfile={pricingProfile}
-            pricingCatalog={pricingCatalog}
             initialTab={reviewDrawerTab}
             onClose={() => setReviewDrawerTab(null)}
             onFocusNode={(nodeName) => {
@@ -2758,39 +2700,6 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, onAcce
                 isReadOnlyShowcase
                   ? `Removed ${adr.id} locally in your browser.`
                   : `Removed ${adr.id}. Click Save to persist.`,
-              );
-            }}
-            onChangePricingProfile={(nextProfile) => {
-              const nextContext = {
-                ...(canvasState.context && typeof canvasState.context === 'object' ? canvasState.context : {}),
-                pricingProfile: nextProfile,
-              };
-              dispatch({ type: 'SET_STATE', payload: { context: nextContext } });
-            }}
-            onUpdateNodeCostOverride={(nodeName, overrideUsd) => {
-              const targetObj = canvasState.objects.find((o) => o.name === nodeName);
-              if (!targetObj) return;
-              const existingContext =
-                targetObj.context && typeof targetObj.context === 'object' ? targetObj.context : {};
-              const existingSpec =
-                existingContext.runtimeSpec && typeof existingContext.runtimeSpec === 'object'
-                  ? { ...(existingContext.runtimeSpec as Record<string, unknown>) }
-                  : {};
-              if (overrideUsd === null) {
-                delete existingSpec.monthlyCostOverrideUsd;
-              } else {
-                existingSpec.monthlyCostOverrideUsd = overrideUsd;
-              }
-              updateObject(nodeName, {
-                context: {
-                  ...existingContext,
-                  runtimeSpec: existingSpec,
-                },
-              });
-              toast.success(
-                overrideUsd === null
-                  ? `Reset ${targetObj.displayName || nodeName} to auto cost.`
-                  : `Set ${targetObj.displayName || nodeName} cost to $${overrideUsd.toLocaleString()}/mo.`,
               );
             }}
           />

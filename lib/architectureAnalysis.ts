@@ -37,107 +37,6 @@ export interface ArchitectureHealthReport {
   nodeSeverities: Record<string, LintSeverity>;
 }
 
-export type PricingProfileId = 'cloud-on-demand' | 'reserved-1yr' | 'spot-preemptible' | 'homelab';
-
-export interface PricingProfile {
-  id: PricingProfileId;
-  label: string;
-  description: string;
-  computeMultiplier: number;
-  storageRatePerGi: number;
-}
-
-export const PRICING_PROFILES: readonly PricingProfile[] = [
-  {
-    id: 'cloud-on-demand',
-    label: 'Cloud On-Demand',
-    description: 'Blended AWS/GCP/Azure on-demand rates (~$30/vCPU, $4/GiB, $1,150/GPU)',
-    computeMultiplier: 1.0,
-    storageRatePerGi: 0.12,
-  },
-  {
-    id: 'reserved-1yr',
-    label: '1-Yr Reserved (-35%)',
-    description: '1-year Savings Plan / Reserved Instance commitment',
-    computeMultiplier: 0.65,
-    storageRatePerGi: 0.12,
-  },
-  {
-    id: 'spot-preemptible',
-    label: 'Spot / Preemptible (-65%)',
-    description: 'Interruptible compute/GPU capacity with fallback pools',
-    computeMultiplier: 0.35,
-    storageRatePerGi: 0.12,
-  },
-  {
-    id: 'homelab',
-    label: 'Homelab / Self-Hosted',
-    description: 'Amortized power & local hardware overhead only',
-    computeMultiplier: 0.08,
-    storageRatePerGi: 0.02,
-  },
-];
-
-export interface PricingUnitRates {
-  vcpuMonthlyUsd: number;
-  memoryGiMonthlyUsd: number;
-  gpuMonthlyUsd: number;
-  storageGiMonthlyUsd: number;
-}
-
-export interface PricingCatalog {
-  currency: 'USD';
-  source: string;
-  updatedAt: string;
-  unitRates: PricingUnitRates;
-  profiles: readonly PricingProfile[];
-}
-
-export const DEFAULT_PRICING_CATALOG: PricingCatalog = {
-  currency: 'USD',
-  source: 'fallback-default',
-  updatedAt: '2026-12-24',
-  unitRates: {
-    vcpuMonthlyUsd: 30,
-    memoryGiMonthlyUsd: 4,
-    gpuMonthlyUsd: 1150,
-    storageGiMonthlyUsd: 0.12,
-  },
-  profiles: PRICING_PROFILES,
-};
-
-export function resolvePricingProfile(
-  raw: unknown,
-  catalog: PricingCatalog = DEFAULT_PRICING_CATALOG,
-): PricingProfile {
-  const list = catalog.profiles.length > 0 ? catalog.profiles : PRICING_PROFILES;
-  return list.find((p) => p.id === raw) ?? list[0];
-}
-
-export interface NodeCostEstimate {
-  nodeName: string;
-  displayName: string;
-  type: AssetType;
-  replicas: number;
-  vcpu: number;
-  memoryGi: number;
-  gpu: number;
-  storageGi: number;
-  monthlyUsd: number;
-  isCustomCost: boolean;
-}
-
-export interface ArchitectureCostEstimate {
-  pricingProfile: PricingProfileId;
-  monthlyUsd: number;
-  totalReplicas: number;
-  totalVcpu: number;
-  totalMemoryGi: number;
-  totalGpus: number;
-  totalStorageGi: number;
-  byNode: NodeCostEstimate[];
-}
-
 export type OutageNodeStatus = 'killed' | 'impacted' | 'degraded' | 'healthy';
 
 export interface OutageSimulationResult {
@@ -574,116 +473,6 @@ export function lintArchitecture(
   return { score, findings: uniqueFindings, nodeSeverities };
 }
 
-function parseCpuCores(cpu: string): number {
-  const trimmed = (cpu || '').trim().toLowerCase();
-  if (trimmed.endsWith('m')) {
-    const val = Number.parseFloat(trimmed.slice(0, -1));
-    return Number.isFinite(val) && val > 0 ? val / 1000 : 0.5;
-  }
-  const val = Number.parseFloat(trimmed);
-  return Number.isFinite(val) && val > 0 ? val : 0.5;
-}
-
-function parseMemoryGi(mem: string): number {
-  const trimmed = (mem || '').trim().toLowerCase();
-  if (trimmed.endsWith('gi') || trimmed.endsWith('g')) {
-    const val = Number.parseFloat(trimmed);
-    return Number.isFinite(val) && val > 0 ? val : 1;
-  }
-  if (trimmed.endsWith('mi') || trimmed.endsWith('m')) {
-    const val = Number.parseFloat(trimmed);
-    return Number.isFinite(val) && val > 0 ? val / 1024 : 0.5;
-  }
-  const val = Number.parseFloat(trimmed);
-  return Number.isFinite(val) && val > 0 ? val : 1;
-}
-
-/**
- * Rough-Order-of-Magnitude (ROM) monthly cloud infrastructure cost estimator
- * computed live from each node's `runtimeSpec`.
- * Rates (on-demand cloud blended averages):
- * - vCPU: ~$30 / vCPU / month
- * - RAM: ~$4 / GiB / month
- * - GPU (L40S / A100-class): ~$1,150 / GPU / month
- * - SSD block/NVMe storage: ~$0.12 / GiB / month
- */
-export function estimateArchitectureCost(
-  objects: CanvasObject[],
-  connections: Connection[],
-  pricingProfileId: PricingProfileId = 'cloud-on-demand',
-  catalog: PricingCatalog = DEFAULT_PRICING_CATALOG,
-): ArchitectureCostEstimate {
-  const profile = resolvePricingProfile(pricingProfileId, catalog);
-  const rates = catalog.unitRates || DEFAULT_PRICING_CATALOG.unitRates;
-  const archNodes = objects.filter(isArchNode);
-  const byNode: NodeCostEstimate[] = [];
-  let totalReplicas = 0;
-  let totalVcpu = 0;
-  let totalMemoryGi = 0;
-  let totalGpus = 0;
-  let totalStorageGi = 0;
-  let monthlyUsd = 0;
-
-  for (const obj of archNodes) {
-    if (CLIENT_TYPES.has(obj.type)) continue;
-    const details = extractNodeDetails(obj, connections);
-    const spec = details.runtimeSpec;
-    const replicas = Math.max(1, spec.replicas || 1);
-    const vcpu = parseCpuCores(spec.cpu) * replicas;
-    const memoryGi = parseMemoryGi(spec.memory) * replicas;
-    const gpu = Math.max(0, spec.gpu || 0) * replicas;
-    const storageGi = Math.max(0, spec.storageGi || 0) * replicas;
-
-    const hasOverride =
-      typeof spec.monthlyCostOverrideUsd === 'number' &&
-      Number.isFinite(spec.monthlyCostOverrideUsd) &&
-      spec.monthlyCostOverrideUsd >= 0;
-    const computedMonthly = Math.round(
-      (vcpu * rates.vcpuMonthlyUsd +
-        memoryGi * rates.memoryGiMonthlyUsd +
-        gpu * rates.gpuMonthlyUsd) *
-        profile.computeMultiplier +
-        storageGi * profile.storageRatePerGi,
-    );
-    const nodeMonthly = hasOverride
-      ? Math.round(spec.monthlyCostOverrideUsd!)
-      : computedMonthly;
-
-    totalReplicas += replicas;
-    totalVcpu += vcpu;
-    totalMemoryGi += memoryGi;
-    totalGpus += gpu;
-    totalStorageGi += storageGi;
-    monthlyUsd += nodeMonthly;
-
-    byNode.push({
-      nodeName: obj.name,
-      displayName: details.displayName,
-      type: obj.type,
-      replicas,
-      vcpu: Number(vcpu.toFixed(2)),
-      memoryGi: Number(memoryGi.toFixed(1)),
-      gpu,
-      storageGi,
-      monthlyUsd: nodeMonthly,
-      isCustomCost: hasOverride,
-    });
-  }
-
-  byNode.sort((a, b) => b.monthlyUsd - a.monthlyUsd);
-
-  return {
-    pricingProfile: profile.id,
-    monthlyUsd,
-    totalReplicas,
-    totalVcpu: Number(totalVcpu.toFixed(1)),
-    totalMemoryGi: Number(totalMemoryGi.toFixed(1)),
-    totalGpus,
-    totalStorageGi,
-    byNode,
-  };
-}
-
 /**
  * Chaos / Blast-Radius Outage Simulator:
  * Marks the failed node as `killed`, computes upstream callers and downstream
@@ -1025,7 +814,7 @@ export function exportToMermaid(
 
 /**
  * Exports a presentation-ready Markdown RFC Pack (Executive Summary, Mermaid,
- * Component Inventory, ADRs, Well-Architected Linter Findings, and Cost Estimate).
+ * Component Inventory, Flows, and ADRs).
  */
 export function exportToMarkdownRFC(
   designName: string,
@@ -1033,12 +822,8 @@ export function exportToMarkdownRFC(
   connections: Connection[],
   designGroups: DesignGroup[] = [],
   designContext?: Record<string, unknown>,
-  catalog: PricingCatalog = DEFAULT_PRICING_CATALOG,
 ): string {
   const archNodes = objects.filter(isArchNode);
-  const health = lintArchitecture(objects, connections);
-  const pricingProfile = resolvePricingProfile(designContext?.pricingProfile, catalog).id;
-  const cost = estimateArchitectureCost(objects, connections, pricingProfile, catalog);
   const adrs = extractArchitectureADRs(objects, connections, designContext);
   const flows = extractCanvasFlows(objects, connections);
   const mermaid = exportToMermaid(objects, connections, designGroups);
@@ -1047,8 +832,6 @@ export function exportToMarkdownRFC(
     `# Architecture RFC: ${designName || 'Untitled System Design'}`,
     '',
     `- **Components:** ${archNodes.length} | **Connections:** ${connections.length} | **Groups:** ${designGroups.length}`,
-    `- **Well-Architected Health Score:** ${health.score} / 100 (${health.findings.length} findings)`,
-    `- **Estimated Cloud Footprint:** ~$${cost.monthlyUsd.toLocaleString()}/mo (${cost.totalVcpu} vCPU, ${cost.totalMemoryGi} GiB RAM, ${cost.totalGpus} GPU, ${cost.totalStorageGi} GiB SSD)`,
     '',
     '## 1. Architecture Diagram (Mermaid)',
     '',
@@ -1089,13 +872,6 @@ export function exportToMarkdownRFC(
         `- **When to Revisit:** ${adr.revisitTrigger}`,
         '',
       );
-    }
-  }
-
-  if (health.findings.length > 0) {
-    sections.push('', '## 5. Well-Architected Review Findings', '');
-    for (const f of health.findings) {
-      sections.push(`- **[${f.severity.toUpperCase()} · ${f.pillar}] ${f.title}:** ${f.detail} *Suggestion:* ${f.suggestion}`);
     }
   }
 
