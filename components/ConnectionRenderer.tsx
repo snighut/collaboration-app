@@ -6,6 +6,7 @@ import { ConnectionType, getConnectionTypeDefinition, getDefaultStyleForType } f
 interface ConnectionRendererProps {
   connections: Connection[];
   objects: CanvasObject[];
+  designGroups?: Array<{ x?: number; y?: number; width?: number; height?: number; uidata?: { x?: number; y?: number; width?: number; height?: number } }>;
   groupDragState?: {
     groupId: string;
     objectNames: string[];
@@ -529,7 +530,7 @@ const getOrthogonalPath = (
 /**
  * Main ConnectionRenderer component - renders styled connections between canvas objects
  */
-const ConnectionRenderer: React.FC<ConnectionRendererProps> = ({ connections, objects, groupDragState, activeConnectionIndex, onConnectionClick }) => {
+const ConnectionRenderer: React.FC<ConnectionRendererProps> = ({ connections, objects, designGroups = [], groupDragState, activeConnectionIndex, onConnectionClick }) => {
   
   const renderConnectionComponent = (conn: Connection, index: number) => {
     // All the logic from the original .map() callback
@@ -1017,30 +1018,80 @@ const ConnectionRenderer: React.FC<ConnectionRendererProps> = ({ connections, ob
             />
             {renderConnection()}
             {/* Render connection label at midpoint with background */}
-            {conn.name && (
-              <Label
-                x={midpoint.x + labelOffset.x}
-                y={midpoint.y + labelOffset.y}
-                offset={{
-                  x: (conn.name.length * 5.5 + 8) / 2,
-                  y: 12,
-                }}
-              >
-                <Tag
-                  fill={'rgba(255, 255, 255, 0.9)'}
-                  stroke={'#e5e7eb'}
-                  strokeWidth={1}
-                  cornerRadius={3}
-                />
-                <Text
-                  text={conn.name}
-                  fontSize={10}
-                  fontFamily="Inter, system-ui, sans-serif"
-                  padding={4}
-                  fill="#374151"
-                />
-              </Label>
-            )}
+            {conn.name && (() => {
+              const isActive = activeConnectionIndex === index;
+              const MAX_LABEL_LEN = 26;
+              const displayLabel =
+                isActive || conn.name.length <= MAX_LABEL_LEN
+                  ? conn.name
+                  : `${conn.name.slice(0, MAX_LABEL_LEN - 1).trimEnd()}…`;
+              const estWidth = displayLabel.length * 5.6 + 10;
+              const estHeight = 18;
+              let lx = midpoint.x + labelOffset.x;
+              let ly = midpoint.y + labelOffset.y;
+
+              // Nudge label away from any node bounding box it would cover
+              for (const obj of objects) {
+                if (obj.type === 'line' || obj.type === 'arrow') continue;
+                const pad = 10;
+                const ox1 = obj.x - pad;
+                const oy1 = obj.y - pad;
+                const ox2 = obj.x + obj.width + pad;
+                const oy2 = obj.y + obj.height + pad;
+                const lx1 = lx - estWidth / 2;
+                const lx2 = lx + estWidth / 2;
+                const ly1 = ly - estHeight / 2;
+                const ly2 = ly + estHeight / 2;
+                if (lx2 > ox1 && lx1 < ox2 && ly2 > oy1 && ly1 < oy2) {
+                  const pushRight = ox2 + estWidth / 2 + 6 - lx;
+                  const pushLeft = lx - (ox1 - estWidth / 2 - 6);
+                  lx += pushRight <= pushLeft ? pushRight : -pushLeft;
+                }
+              }
+
+              // Also nudge label away from group header pills
+              for (const g of designGroups) {
+                const gx = g.x ?? g.uidata?.x;
+                const gy = g.y ?? g.uidata?.y;
+                if (typeof gx !== 'number' || typeof gy !== 'number') continue;
+                const hx1 = gx - 6;
+                const hy1 = gy - 32;
+                const hx2 = gx + 210;
+                const hy2 = gy + 10;
+                const lx1 = lx - estWidth / 2;
+                const lx2 = lx + estWidth / 2;
+                const ly1 = ly - estHeight / 2;
+                const ly2 = ly + estHeight / 2;
+                if (lx2 > hx1 && lx1 < hx2 && ly2 > hy1 && ly1 < hy2) {
+                  ly = hy2 + estHeight / 2 + 8;
+                }
+              }
+
+              return (
+                <Label
+                  x={lx}
+                  y={ly}
+                  offset={{
+                    x: estWidth / 2,
+                    y: estHeight / 2,
+                  }}
+                >
+                  <Tag
+                    fill={isActive ? 'rgba(13, 148, 136, 0.95)' : 'rgba(15, 23, 42, 0.88)'}
+                    stroke={isActive ? '#2dd4bf' : 'rgba(148, 163, 184, 0.45)'}
+                    strokeWidth={1}
+                    cornerRadius={4}
+                  />
+                  <Text
+                    text={displayLabel}
+                    fontSize={10}
+                    fontFamily="Inter, system-ui, sans-serif"
+                    padding={4}
+                    fill={isActive ? '#ffffff' : '#e2e8f0'}
+                  />
+                </Label>
+              );
+            })()}
           </Group>
         );
   };
