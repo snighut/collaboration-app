@@ -3,10 +3,6 @@
 import React, { useMemo, useState } from 'react';
 import {
   X,
-  ShieldCheck,
-  AlertTriangle,
-  AlertCircle,
-  Info,
   Scale,
   DollarSign,
   FileCode2,
@@ -31,13 +27,12 @@ import {
   type AdrStatus,
   type ArchitectureADR,
   type ArchitectureCostEstimate,
-  type ArchitectureHealthReport,
   type CustomADRInput,
   type PricingCatalog,
   type PricingProfileId,
 } from '../lib/architectureAnalysis';
 
-export type ReviewDrawerTab = 'health' | 'adrs' | 'cost' | 'export';
+export type ReviewDrawerTab = 'adrs' | 'cost' | 'export';
 
 interface ArchitectureReviewDrawerProps {
   designName: string;
@@ -45,7 +40,6 @@ interface ArchitectureReviewDrawerProps {
   objects: CanvasObject[];
   connections: Connection[];
   designGroups: DesignGroup[];
-  health: ArchitectureHealthReport;
   cost: ArchitectureCostEstimate;
   adrs: ArchitectureADR[];
   pricingProfile: PricingProfileId;
@@ -88,7 +82,6 @@ const ArchitectureReviewDrawer: React.FC<ArchitectureReviewDrawerProps> = ({
   objects,
   connections,
   designGroups,
-  health,
   cost,
   adrs,
   pricingProfile,
@@ -167,13 +160,6 @@ const ArchitectureReviewDrawer: React.FC<ArchitectureReviewDrawerProps> = ({
     URL.revokeObjectURL(url);
   };
 
-  const scoreTone =
-    health.score >= 85
-      ? 'text-emerald-600 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-800'
-      : health.score >= 65
-        ? 'text-amber-600 dark:text-amber-400 bg-amber-50 dark:bg-amber-950/40 border-amber-200 dark:border-amber-800'
-        : 'text-red-600 dark:text-red-400 bg-red-50 dark:bg-red-950/40 border-red-200 dark:border-red-800';
-
   const statusTone = (status: AdrStatus) => {
     if (status === 'Proposed') return 'bg-sky-100 dark:bg-sky-950 text-sky-700 dark:text-sky-300';
     if (status === 'Deprecated') return 'bg-gray-200 dark:bg-neutral-800 text-gray-600 dark:text-gray-400';
@@ -208,19 +194,7 @@ const ArchitectureReviewDrawer: React.FC<ArchitectureReviewDrawerProps> = ({
       </div>
 
       {/* Tabs */}
-      <div className="grid grid-cols-4 border-b border-gray-200 dark:border-neutral-800 bg-gray-50 dark:bg-neutral-950/60 p-1 gap-1 text-[11px] font-medium">
-        <button
-          type="button"
-          onClick={() => setActiveTab('health')}
-          className={`flex items-center justify-center gap-1 py-1.5 px-1.5 rounded-lg transition-colors ${
-            activeTab === 'health'
-              ? 'bg-white dark:bg-neutral-800 text-teal-600 dark:text-teal-400 shadow-sm'
-              : 'text-gray-600 dark:text-gray-400 hover:text-gray-900 dark:hover:text-gray-200'
-          }`}
-        >
-          <ShieldCheck size={13} />
-          <span>Health</span>
-        </button>
+      <div className="grid grid-cols-3 border-b border-gray-200 dark:border-neutral-800 bg-gray-50 dark:bg-neutral-950/60 p-1 gap-1 text-[11px] font-medium">
         <button
           type="button"
           onClick={() => setActiveTab('adrs')}
@@ -261,79 +235,6 @@ const ArchitectureReviewDrawer: React.FC<ArchitectureReviewDrawerProps> = ({
 
       {/* Body */}
       <div className="flex-1 overflow-y-auto p-4 space-y-3 text-xs">
-        {activeTab === 'health' && (
-          <>
-            <div className={`rounded-xl border p-3 flex items-center justify-between ${scoreTone}`}>
-              <div>
-                <div className="text-[10px] font-bold uppercase tracking-wider opacity-80">
-                  Well-Architected Score
-                </div>
-                <div className="text-2xl font-bold mt-0.5">{health.score} / 100</div>
-              </div>
-              <div className="text-right text-[11px]">
-                <div>{health.findings.length === 0 ? 'All checks passed' : `${health.findings.length} finding(s)`}</div>
-                <div className="opacity-75">Live graph linter</div>
-              </div>
-            </div>
-
-            {health.findings.length === 0 ? (
-              <div className="rounded-xl border border-emerald-200 dark:border-emerald-900 bg-emerald-50/50 dark:bg-emerald-950/20 p-4 text-center text-emerald-700 dark:text-emerald-300">
-                No SPOF, security boundary, DLQ, or observability gaps detected on this canvas.
-              </div>
-            ) : (
-              <div className="space-y-2.5">
-                {health.findings.map((finding) => {
-                  const Icon =
-                    finding.severity === 'error'
-                      ? AlertCircle
-                      : finding.severity === 'warning'
-                        ? AlertTriangle
-                        : Info;
-                  const badgeTone =
-                    finding.severity === 'error'
-                      ? 'border-red-200 dark:border-red-900/70 bg-red-50/60 dark:bg-red-950/25 text-red-700 dark:text-red-300'
-                      : finding.severity === 'warning'
-                        ? 'border-amber-200 dark:border-amber-900/70 bg-amber-50/60 dark:bg-amber-950/25 text-amber-700 dark:text-amber-300'
-                        : 'border-sky-200 dark:border-sky-900/70 bg-sky-50/60 dark:bg-sky-950/25 text-sky-700 dark:text-sky-300';
-                  return (
-                    <div key={finding.id} className={`rounded-xl border p-3 space-y-1.5 ${badgeTone}`}>
-                      <div className="flex items-start justify-between gap-2">
-                        <div className="flex items-center gap-1.5 font-semibold">
-                          <Icon size={14} className="shrink-0" />
-                          <span>{finding.title}</span>
-                        </div>
-                        <span className="text-[10px] font-bold uppercase px-1.5 py-0.5 rounded bg-black/10 dark:bg-white/10 shrink-0">
-                          {finding.pillar}
-                        </span>
-                      </div>
-                      <p className="text-[11px] text-gray-800 dark:text-gray-200 leading-snug">
-                        {finding.detail}
-                      </p>
-                      <p className="text-[11px] opacity-90">
-                        <span className="font-semibold">Fix:</span> {finding.suggestion}
-                      </p>
-                      {finding.nodeNames.length > 0 && (
-                        <div className="flex flex-wrap gap-1 pt-1">
-                          {finding.nodeNames.slice(0, 4).map((name) => (
-                            <button
-                              key={name}
-                              type="button"
-                              onClick={() => onFocusNode(name)}
-                              className="text-[10px] px-2 py-0.5 rounded-md bg-white/80 dark:bg-neutral-900/80 border border-current/20 hover:underline"
-                            >
-                              Focus {name}
-                            </button>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </>
-        )}
-
         {activeTab === 'adrs' && (
           <div className="space-y-3">
             <div className="flex items-center justify-between gap-2">
