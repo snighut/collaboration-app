@@ -2,7 +2,7 @@ import React, { useState, useRef, useCallback, useReducer } from 'react';
 import { Stage, Layer, Line } from 'react-konva';
 import { AssetType, CanvasObject, Connection } from '../types';
 import { COLORS, SVG_ASSETS, ARCHITECTURE_COMPONENTS } from '../constants';
-import { Star, Palette, Trash2, Layers, Network, Server, Database, Cloud, Cpu, HardDrive, Globe, Smartphone, Monitor, Shield, Activity, Plus, ChevronDown, ChevronUp, ZoomIn, ZoomOut, RotateCcw } from 'lucide-react';
+import { Star, Palette, Trash2, Layers, Network, Server, Database, Cloud, Cpu, HardDrive, Globe, Smartphone, Monitor, Shield, Activity, Plus, ChevronDown, ChevronUp, ZoomIn, ZoomOut, RotateCcw, Info } from 'lucide-react';
 import { useAuth } from './AuthProvider';
 import AuthProviders from './AuthProviders';
 import { toast } from 'sonner';
@@ -10,6 +10,8 @@ import { toast } from 'sonner';
 import DraggableObject from './DraggableObject';
 import ConnectionRenderer from './ConnectionRenderer';
 import DesignGroupRenderer from './DesignGroupRenderer';
+import NodeInspectorDrawer from './NodeInspectorDrawer';
+import type { NodeRuntimeSpec } from '../lib/nodeInspector';
 import { Save } from 'lucide-react';
 import { saveDesign, getDesign } from '../app/actions/designs';
 import { uploadThumbnail } from '../app/actions/uploadThumbnail';
@@ -62,6 +64,7 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, refres
   const canvasReady = !authLoading && !loading && loadedCacheKey === localCacheKey && !loadError;
 
   const [activeName, setActiveName] = useState<string | null>(null);
+  const [inspectedNodeName, setInspectedNodeName] = useState<string | null>(null);
   const [activeGroupId, setActiveGroupId] = useState<string | null>(null);
   const [activeConnectionIndex, setActiveConnectionIndex] = useState<number | null>(null);
   const [selectedColor, setSelectedColor] = useState('#4ECDC4');
@@ -418,6 +421,7 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, refres
   const removeObject = (name: string) => {
     dispatch({ type: 'REMOVE_OBJECT', name });
     setActiveName(null);
+    if (inspectedNodeName === name) setInspectedNodeName(null);
   };
 
   const removeDesignGroup = (id: string) => {
@@ -1935,6 +1939,11 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, refres
                 }}
                 resetInteraction={resetInteraction}
                 groupDragOffset={objGroupDragOffset}
+                stageScale={scale}
+                onOpenInspector={() => {
+                  setActiveName(obj.name);
+                  setInspectedNodeName(obj.name);
+                }}
               />
             );
             })}
@@ -2051,6 +2060,60 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, refres
                 outline: 'none',
                 zIndex: 10000,
                 fontFamily: 'inherit',
+              }}
+            />
+          );
+        })()}
+        {/* Floating quick-open Info button when a node is selected */}
+        {activeName && !inspectedNodeName && (() => {
+          const selectedObj = canvasState.objects.find((o) => o.name === activeName);
+          if (!selectedObj || !(selectedObj.type in ARCHITECTURE_COMPONENTS)) return null;
+          return (
+            <button
+              type="button"
+              onClick={() => setInspectedNodeName(selectedObj.name)}
+              aria-label={`Inspect ${selectedObj.displayName || selectedObj.name}`}
+              data-testid="open-node-inspector-btn"
+              className="fixed bottom-5 left-1/2 -translate-x-1/2 z-30 inline-flex items-center gap-2 px-4 py-2 rounded-full bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold shadow-xl border border-blue-400/50 transition-all"
+            >
+              <Info size={14} />
+              <span>Inspect {selectedObj.displayName || selectedObj.name}</span>
+            </button>
+          );
+        })()}
+
+        {/* Right-side Node Inspector Flyout */}
+        {inspectedNodeName && (() => {
+          const inspectedObj = canvasState.objects.find((o) => o.name === inspectedNodeName);
+          if (!inspectedObj) return null;
+          return (
+            <NodeInspectorDrawer
+              node={inspectedObj}
+              connections={canvasState.connections}
+              onClose={() => setInspectedNodeName(null)}
+              onSelectNode={(neighborName) => {
+                setActiveName(neighborName);
+                setInspectedNodeName(neighborName);
+                setActiveGroupId(null);
+                setActiveConnectionIndex(null);
+              }}
+              onUpdateRuntimeSpec={(nodeName: string, nextSpec: NodeRuntimeSpec) => {
+                const targetObj = canvasState.objects.find((o) => o.name === nodeName);
+                if (!targetObj) return;
+                const existingContext =
+                  targetObj.context && typeof targetObj.context === 'object'
+                    ? targetObj.context
+                    : {};
+                updateObject(nodeName, {
+                  context: {
+                    ...existingContext,
+                    runtimeSpec: nextSpec,
+                  },
+                });
+              }}
+              onAskAI={(prompt: string) => {
+                setInspectedNodeName(null);
+                window.dispatchEvent(new CustomEvent('nighutlabs:ask-ai', { detail: { prompt } }));
               }}
             />
           );

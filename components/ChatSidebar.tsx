@@ -91,6 +91,20 @@ const ChatSidebar: React.FC<{ sourceDesignId?: string }> = ({ sourceDesignId }) 
   }, []);
   useEffect(() => { setRefinementSourceId(null); }, [sourceDesignId]);
   useEffect(() => {
+    const handleAskAIEvent = (event: Event) => {
+      const detail = (event as CustomEvent<{ prompt?: string }>).detail;
+      const prompt = typeof detail?.prompt === 'string' ? detail.prompt.trim() : '';
+      if (!prompt) return;
+      setIsExpanded(true);
+      setInputValue(prompt);
+      setTimeout(() => {
+        inputRef.current?.focus();
+      }, 60);
+    };
+    window.addEventListener('nighutlabs:ask-ai', handleAskAIEvent as EventListener);
+    return () => window.removeEventListener('nighutlabs:ask-ai', handleAskAIEvent as EventListener);
+  }, []);
+  useEffect(() => {
     if (!isLoading) return;
     const started = Date.now();
     setChatElapsed(0);

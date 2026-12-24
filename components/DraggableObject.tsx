@@ -17,6 +17,8 @@ interface DraggableObjectProps {
   onDragStartObject?: () => void;
   onDragEndObject?: () => void;
   groupDragOffset?: { x: number; y: number } | null;
+  stageScale?: number;
+  onOpenInspector?: () => void;
 }
 
 // Component to handle image loading
@@ -50,7 +52,7 @@ const ImageShape: React.FC<{ obj: CanvasObject; active: boolean; isGrayedOut: bo
 };
 
 const DraggableObject: React.FC<DraggableObjectProps> = ({
-  obj, active, isGrayedOut, onSelect, onUpdate, onStartTextEdit, onAnchorDragStart, resetInteraction, onDragStartObject, onDragEndObject, groupDragOffset
+  obj, active, isGrayedOut, onSelect, onUpdate, onStartTextEdit, onAnchorDragStart, resetInteraction, onDragStartObject, onDragEndObject, groupDragOffset, stageScale = 1, onOpenInspector
 }) => {
   // Cancel hold timer and set drag state on any drag move
   const handleDragMove = () => {
@@ -605,6 +607,60 @@ const DraggableObject: React.FC<DraggableObjectProps> = ({
       onDblTap={handleTextDblClick}
     >
       {renderShape()}
+
+      {/* Top-right Info ("i") badge on selected architectural nodes */}
+      {active && architecturalTypes.includes(obj.type) && onOpenInspector && (() => {
+        const badgeScale = Math.min(2.4, Math.max(1, 1 / Math.max(stageScale, 0.25)));
+        const badgeRadius = 11 * badgeScale;
+        return (
+          <Group
+            x={(resizingDimensions?.width ?? obj.width) - 2}
+            y={-2}
+            onMouseDown={(e) => {
+              e.cancelBubble = true;
+            }}
+            onClick={(e) => {
+              e.cancelBubble = true;
+              onOpenInspector();
+            }}
+            onTap={(e) => {
+              e.cancelBubble = true;
+              onOpenInspector();
+            }}
+            onMouseEnter={(e) => {
+              const stage = e.target.getStage();
+              if (stage) stage.container().style.cursor = 'pointer';
+            }}
+            onMouseLeave={(e) => {
+              const stage = e.target.getStage();
+              if (stage) stage.container().style.cursor = 'default';
+            }}
+          >
+            <KonvaCircle
+              x={0}
+              y={0}
+              radius={badgeRadius}
+              fill="#2563EB"
+              stroke="#FFFFFF"
+              strokeWidth={2 * Math.min(1.5, badgeScale)}
+              shadowBlur={8}
+              shadowOpacity={0.45}
+              shadowColor="#000000"
+            />
+            <KonvaText
+              x={-badgeRadius}
+              y={-badgeRadius * 0.52}
+              width={badgeRadius * 2}
+              text="i"
+              fontSize={13 * badgeScale}
+              fontStyle="bold"
+              fill="#FFFFFF"
+              align="center"
+              listening={false}
+            />
+          </Group>
+        );
+      })()}
       
       {/* Anchor points for connections - show when active */}
       {active && getAnchorPoints().map((anchor, index) => (
