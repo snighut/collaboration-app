@@ -42,7 +42,7 @@ function DesignPageContent() {
   return (
     <>
       <div className="fixed inset-0 z-[99] flex flex-col bg-white dark:bg-neutral-900">
-        <ChatSidebar sourceDesignId={designId || undefined} />
+        <ChatSidebar sourceDesignId={designId || undefined} sourceDesignName={title || undefined} />
         <header className="h-16 border-b border-gray-200 dark:border-neutral-700 flex items-center justify-between px-4 sm:px-8 bg-white dark:bg-neutral-800 shrink-0">
           <div className="flex items-center gap-2 sm:gap-4 min-w-0">
             <button

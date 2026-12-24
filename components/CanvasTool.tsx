@@ -71,6 +71,11 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, refres
     if (!activeName) {
       setInspectedNodeName(null);
     }
+    window.dispatchEvent(
+      new CustomEvent('nighutlabs:canvas-selection', {
+        detail: { selectedNodeName: activeName },
+      }),
+    );
   }, [activeName]);
   const [activeConnectionIndex, setActiveConnectionIndex] = useState<number | null>(null);
   const [selectedColor, setSelectedColor] = useState('#4ECDC4');
@@ -2104,9 +2109,13 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, refres
                   },
                 });
               }}
-              onAskAI={(prompt: string) => {
+              onAskAI={(prompt: string, selectedNodeName?: string) => {
                 setInspectedNodeName(null);
-                window.dispatchEvent(new CustomEvent('nighutlabs:ask-ai', { detail: { prompt } }));
+                window.dispatchEvent(
+                  new CustomEvent('nighutlabs:ask-ai', {
+                    detail: { prompt, selectedNodeName: selectedNodeName || inspectedObj.name },
+                  }),
+                );
               }}
             />
           );

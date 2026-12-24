@@ -33,7 +33,7 @@ interface NodeInspectorDrawerProps {
   onClose: () => void;
   onSelectNode: (name: string) => void;
   onUpdateRuntimeSpec: (nodeName: string, nextSpec: NodeRuntimeSpec) => void;
-  onAskAI: (prompt: string) => void;
+  onAskAI: (prompt: string, selectedNodeName?: string) => void;
 }
 
 type InspectorTab = 'overview' | 'iac' | 'ai';
@@ -129,7 +129,7 @@ const NodeInspectorDrawer: React.FC<NodeInspectorDrawerProps> = ({
     {
       title: 'Deep-dive trade-offs & alternatives',
       description: 'Compare cost, latency, and operational complexity against competing technologies.',
-      prompt: `Compare architectural pros, cons, latency/cost trade-offs, and alternatives for "${details.displayName}" (${details.type}). Current alternatives noted: ${details.alternatives}.`,
+      prompt: `Compare architectural pros, cons, latency/cost trade-offs, and alternatives for "${details.displayName}" (${details.type}, purpose: ${details.purpose}). ${neighborSummary}. Current alternatives noted: ${details.alternatives}.`,
     },
     {
       title: 'Harden Terraform & Kubernetes security',
@@ -551,7 +551,7 @@ const NodeInspectorDrawer: React.FC<NodeInspectorDrawerProps> = ({
               <button
                 key={idx}
                 type="button"
-                onClick={() => onAskAI(item.prompt)}
+                onClick={() => onAskAI(item.prompt, node.name)}
                 className="w-full text-left p-3 rounded-xl border border-gray-200 dark:border-neutral-800 bg-gray-50/70 dark:bg-neutral-800/40 hover:border-blue-400 dark:hover:border-blue-500 hover:bg-blue-50/40 dark:hover:bg-blue-950/30 transition-all"
               >
                 <div className="font-semibold text-gray-900 dark:text-gray-100 flex items-center justify-between gap-2">
