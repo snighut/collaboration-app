@@ -56,7 +56,7 @@ export default function RootLayout({
               founder: {
                 '@type': 'Person',
                 name: 'Swapnil Nighut',
-                jobTitle: 'Senior FullStack Software Engineer',
+                jobTitle: 'Senior Software Engineer',
                 email: 'sbnighut@gmail.com',
                 sameAs: [
                   'https://github.com/snighut',

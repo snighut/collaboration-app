@@ -20,7 +20,7 @@ const Footer: React.FC<FooterProps> = ({ className = '', showFullSections = fals
             <div className="space-y-3">
               <h3 className="text-sm font-bold text-gray-900 dark:text-gray-100 uppercase tracking-wider">About</h3>
               <p className="text-sm text-gray-600 dark:text-gray-400 leading-relaxed">
-                Senior FullStack software engineer with 8+ years of experience building scalable systems and consumer products at Shutterfly.
+                Senior Software Engineer at Microsoft with 9+ years of experience scaling consumer platforms for millions of users—focused on AI evals, automated testing pipelines, and pragmatic trade-offs between deterministic engineering and SLMs/LLMs.
               </p>
             </div>
 

@@ -5,19 +5,27 @@ import { Achievement } from './types';
 export const YEARS = Array.from({ length: 13 }, (_, i) => 2026 - i);
 
 const LOGOS = {
+  microsoft: '/microsoft-logo.svg',
   syracuse: '/syracuse-logo.png',
   novartis: '/novartis-logo.png',
   shutterfly: '/shutterfly-logo.png'
 };
 
 export const INITIAL_ACHIEVEMENTS: Achievement[] = [
+  {
+    id: '2026-microsoft',
+    year: 2026,
+    title: 'AI Systems, Evals & Engineering at Scale',
+    description: 'Joined Microsoft as a Senior Software Engineer, bringing 9+ years of experience building and scaling consumer platforms for millions of customers. Focused on improving AI pipelines and test infrastructure through Playwright + MCP harnesses, running A/B flights, simulations, and structured evals, and making first-principles architectural decisions on when deterministic systems outperform SLMs and LLMs.',
+    category: 'Professional',
+    logoUrl: LOGOS.microsoft
+  },
   { 
     id: '2026', 
     year: 2026, 
     title: 'The AI-Native Frontier', 
-    description: 'I’m great at connecting the dots and integrating different parts of a project. Right now I am bridging the gap between infrastructure and intelligence. Architected an immutable "Production" homelab using Talos Kubernetes on Ryzen to host 24/7 AI agents and microservices. Currently leveraging 8+ years of systems expertise to develop "collaboration-app," focusing on native AI integration and high-performance local LLM testing via MLX.', 
-    category: 'Innovation',
-    logoUrl: LOGOS.shutterfly
+    description: 'I’m great at connecting the dots and integrating different parts of a project. Right now I am bridging the gap between infrastructure and intelligence. Architected an immutable "Production" homelab using Talos Kubernetes on Ryzen to host 24/7 AI agents and microservices. Currently leveraging 9+ years of systems expertise to develop "collaboration-app," focusing on native AI integration and high-performance local LLM testing via MLX.', 
+    category: 'Innovation'
   },
   { 
     id: '2025', 
