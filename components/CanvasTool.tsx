@@ -482,12 +482,12 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, onAcce
   const SCALE_MAX = 3;
   const SCALE_STEP = 0.1;
 
-  // Set default zoom for mobile devices (zoomed out by 2 steps)
+  // Set default zoom for mobile devices on empty canvas (0.8)
   useEffect(() => {
     // Basic mobile detection
     const isMobile = typeof window !== 'undefined' && /Mobi|Android|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(navigator.userAgent);
     if (isMobile) {
-      setScale(1 - 4 * SCALE_STEP); // Zoom out by 2 steps (0.8)
+      setScale(1 - 2 * SCALE_STEP);
     }
   }, []);
   
@@ -1151,10 +1151,11 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, onAcce
     const pad = 72;
     const availW = Math.max(200, stageDimensions.width - pad * 2);
     const availH = Math.max(200, stageDimensions.height - pad * 2);
-    const nextScale = Math.max(
+    const fitScale = Math.max(
       SCALE_MIN,
       Math.min(1, Math.min(availW / contentWidth, availH / contentHeight)),
     );
+    const nextScale = Math.min(SCALE_MAX, fitScale + SCALE_STEP * 2);
     const nextX = (stageDimensions.width - contentWidth * nextScale) / 2 - minX * nextScale;
     const nextY = (stageDimensions.height - contentHeight * nextScale) / 2 - minY * nextScale;
     setScale(nextScale);
