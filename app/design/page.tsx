@@ -29,14 +29,22 @@ function DesignPageContent() {
   const { user } = useAuth();
   const { toggleTheme } = useTheme();
   const [titleState, setTitleState] = useState<{ key: string; name: string } | null>(null);
+  const [accessState, setAccessState] = useState<{ key: string; isOwner: boolean; isPublic: boolean } | null>(null);
   const [isSaving, setIsSaving] = useState(false);
   const [refreshCanvas, setRefreshCanvas] = useState(0);
 
   const localCacheKey = getDesignCacheKey(designId, session?.user.id);
   const title = titleState?.key === localCacheKey ? titleState.name : '';
+  const canEditDesign =
+    designId === 'new' ||
+    Boolean(session?.access_token && (accessState?.key !== localCacheKey || accessState.isOwner));
 
   const handleTitleChange = useCallback((newTitle: string) => {
     setTitleState({ key: localCacheKey, name: newTitle });
+  }, [localCacheKey]);
+
+  const handleAccessChange = useCallback((access: { isOwner: boolean; isPublic: boolean }) => {
+    setAccessState({ key: localCacheKey, ...access });
   }, [localCacheKey]);
 
   return (
@@ -67,7 +75,7 @@ function DesignPageContent() {
                 <>
                   <InlineEditText
                     value={title || 'Loading...'}
-                    editable={!!session?.access_token}
+                    editable={canEditDesign}
                     loading={isSaving}
                     onSave={async (newTitle) => {
                       if (!designId || !session?.access_token) return;
@@ -96,7 +104,16 @@ function DesignPageContent() {
             </div>
           </div>
           {/* Desktop actions */}
-          <div className="hidden sm:flex items-center gap-2">
+          <div className="hidden sm:flex items-center gap-3">
+            {designId && designId !== 'new' && !canEditDesign && (
+              <span
+                data-testid="canvas-readonly-badge"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-teal-500/30 bg-teal-50 dark:bg-teal-950/60 px-3 py-1.5 text-xs font-semibold text-teal-700 dark:text-teal-300"
+                title="Explore, inspect nodes, and run simulations. Only the owner can save changes."
+              >
+                Read-only Showcase
+              </span>
+            )}
             <ProfileSignInMenu />
           </div>
           {/* Mobile actions: only menu button */}
@@ -131,7 +148,7 @@ function DesignPageContent() {
           }}
         />
         <div className="flex-1 overflow-hidden">
-          <CanvasTool designId={designId} onTitleChange={handleTitleChange} refreshCanvas={refreshCanvas} />
+          <CanvasTool designId={designId} onTitleChange={handleTitleChange} onAccessChange={handleAccessChange} refreshCanvas={refreshCanvas} />
         </div>
       </div>
     </>

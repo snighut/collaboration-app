@@ -11,6 +11,8 @@ export interface CanvasState {
   objects: CanvasObject[];
   connections: Connection[];
   designGroups: DesignGroup[];
+  isPublic?: boolean;
+  isOwner?: boolean;
   x: number;
   y: number;
 }

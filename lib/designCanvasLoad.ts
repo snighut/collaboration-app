@@ -20,6 +20,8 @@ export async function loadCanvasDesign(
       success: true,
       data: {
         ...cached,
+        isPublic: result.data.isPublic,
+        isOwner: result.data.isOwner,
         context: cached.context ?? (result.data.context as Record<string, unknown> | undefined),
         objects: cached.objects.map(object => {
           const saved = savedItems.get(object.name);
@@ -38,6 +40,8 @@ export async function loadCanvasDesign(
       name: design.name || '',
       description: design.description || '',
       thumbnail: design.thumbnail || null,
+      isPublic: design.isPublic,
+      isOwner: design.isOwner,
       context: design.context as Record<string, unknown> | undefined,
       ...transformFromBackendSchema(design),
       x: design.data?.x || 0,

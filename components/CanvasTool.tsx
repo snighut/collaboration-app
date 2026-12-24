@@ -48,10 +48,11 @@ import { ConnectionType, getConnectionTypesByCategory, getConnectionTypeDefiniti
 interface CanvasToolProps {
   designId?: string | null;
   onTitleChange?: (title: string) => void;
+  onAccessChange?: (access: { isOwner: boolean; isPublic: boolean }) => void;
   refreshCanvas?: number;
 }
 
-const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, refreshCanvas }) => {
+const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, onAccessChange, refreshCanvas }) => {
   const { session, loading: authLoading } = useAuth();
   const [showAuthModal, setShowAuthModal] = useState(false);
   const [resetInteraction, setResetInteraction] = useState(0);
@@ -301,18 +302,34 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, refres
     return () => { current = false; };
   }, [designId, localCacheKey, authLoading, session?.access_token, onTitleChange, refreshCanvas]);
 
+  const isReadOnlyShowcase = Boolean(
+    designId &&
+    designId !== 'new' &&
+    (!session?.access_token || canvasState.isOwner === false),
+  );
+
   // Sync cache and onTitleChange on every canvasState change
   useEffect(() => {
     if (authLoading || loadedCacheKey !== localCacheKey) return;
     if (onTitleChange) onTitleChange(canvasState.name);
+    if (onAccessChange) {
+      onAccessChange({
+        isOwner: canvasState.isOwner !== false && Boolean(session?.access_token),
+        isPublic: Boolean(canvasState.isPublic),
+      });
+    }
     // Only cache if canvas has objects or connections
     if ((canvasState.objects && canvasState.objects.length > 0) || (canvasState.connections && canvasState.connections.length > 0)) {
       setDesignCache(localCacheKey, canvasState);
     }
-  }, [canvasState, onTitleChange, authLoading, loadedCacheKey, localCacheKey]);
+  }, [canvasState, onTitleChange, onAccessChange, authLoading, loadedCacheKey, localCacheKey, session?.access_token]);
 
   // Save handler      
   const handleSave = async () => {
+    if (isReadOnlyShowcase) {
+      toast.info('Read-only showcase: only the design owner can save changes.');
+      return;
+    }
     if (!session) {
       if (typeof window !== 'undefined') {
         const fullPath = window.location.pathname + window.location.search;
@@ -1191,6 +1208,7 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, refres
         </div>
       )}
       {/* Save icon for mobile/iPhone view */}
+      {!isReadOnlyShowcase && (
       <div className="fixed top-20 right-4 z-[2000] flex items-center md:hidden mr-12">
         <button
           data-testid="canvas-save-button-mobile"
@@ -1208,7 +1226,9 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, refres
           )}
         </button>
       </div>
-      {/* Save button for desktop view */}
+      )}
+      {/* Save button for desktop view (hidden on read-only showcase) */}
+      {!isReadOnlyShowcase && (
       <div className="fixed top-3 right-3 z-[2000] hidden md:flex items-center">
         <button
           data-testid="canvas-save-button"
@@ -1219,6 +1239,7 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, refres
           {saving ? 'Saving...' : saveSuccess ? 'Saved!' : 'Save'}
         </button>
       </div>
+      )}
       {/* Left Panel: Architecture Components */}
       <aside className={`w-full md:w-1/5 md:min-w-[300px] ${mobilePanelExpanded ? 'h-[40%]' : 'h-auto'} md:h-full bg-gray-50 dark:bg-neutral-800 border-r border-gray-200 dark:border-neutral-700 flex flex-col transition-all duration-300`}>
         {/* Mobile Toggle Header */}

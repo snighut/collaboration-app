@@ -11,6 +11,8 @@ export interface Design {
   data: any; // JSON context
   context?: DesignContext;
   designGroups?: DesignGroup[];
+  isPublic?: boolean;
+  isOwner?: boolean;
 }
 
 export interface DesignsResponse {
