@@ -15,9 +15,9 @@ const Footer: React.FC<FooterProps> = ({ className = '', showFullSections = fals
     <footer className={`bg-white dark:bg-neutral-800 border-t border-gray-200 dark:border-neutral-700 py-8 px-6 lg:px-8 ${className}`}>
       <div className="max-w-7xl mx-auto">
         {showFullSections && (
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-6 mb-6">
+          <div className="grid grid-cols-1 md:grid-cols-12 gap-8 mb-6">
             {/* About Section */}
-            <div className="space-y-3">
+            <div className="space-y-3 md:col-span-6 md:pr-6">
               <h3 className="text-sm font-bold text-gray-900 dark:text-gray-100 uppercase tracking-wider">About</h3>
               <p className="text-sm text-gray-600 dark:text-gray-400 leading-relaxed">
                 Senior Software Engineer at Microsoft with 9+ years of experience scaling consumer platforms for millions of users—focused on AI evals, automated testing pipelines, and pragmatic trade-offs between deterministic engineering and SLMs/LLMs.
@@ -25,7 +25,7 @@ const Footer: React.FC<FooterProps> = ({ className = '', showFullSections = fals
             </div>
 
             {/* Connect Section */}
-            <div className="space-y-3">
+            <div className="space-y-3 md:col-span-2">
               <h3 className="text-sm font-bold text-gray-900 dark:text-gray-100 uppercase tracking-wider">Connect</h3>
               <div className="flex flex-col space-y-2">
                 <a 
@@ -57,7 +57,7 @@ const Footer: React.FC<FooterProps> = ({ className = '', showFullSections = fals
             </div>
 
             {/* Built With Section */}
-            <div className="space-y-3">
+            <div className="space-y-3 md:col-span-4">
               <h3 className="text-sm font-bold text-gray-900 dark:text-gray-100 uppercase tracking-wider">Built With</h3>
               <div className="flex flex-wrap gap-2">
                 <span className="px-3 py-1 bg-neutral-100 dark:bg-neutral-700 text-neutral-700 dark:text-neutral-200 text-xs font-semibold rounded-full">Next.js</span>
