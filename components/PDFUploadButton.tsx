@@ -182,8 +182,9 @@ export default function PDFUploadButton({ userId }: { userId?: string }) {
       <button
         onClick={() => fileInputRef.current?.click()}
         disabled={uploading}
-        className="flex items-center gap-2 px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 disabled:bg-gray-400 disabled:cursor-not-allowed transition-colors text-sm font-medium"
+        className="flex items-center gap-2 p-2 sm:px-4 sm:py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 disabled:bg-gray-400 disabled:cursor-not-allowed transition-colors text-sm font-medium"
         title="Upload PDF for RAG ingestion"
+        aria-label="Ingest System Design PDF"
       >
         {uploading ? (
           <>
@@ -191,13 +192,11 @@ export default function PDFUploadButton({ userId }: { userId?: string }) {
             <span className="hidden sm:inline">
               {status} ({progress}%)
             </span>
-            <span className="sm:hidden">{progress}%</span>
           </>
         ) : (
           <>
             <FileText size={18} />
             <span className="hidden sm:inline">Ingest System Design PDF</span>
-            <span className="sm:hidden">PDF</span>
           </>
         )}
       </button>

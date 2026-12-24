@@ -187,7 +187,7 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, onAcce
   const [selectedLinePattern, setSelectedLinePattern] = useState<'orthogonal' | 'curved' | 'stepped' | 'straight'>('curved');
   const [isDraggingObject, setIsDraggingObject] = useState(false);
   const [designGroupsExpanded, setDesignGroupsExpanded] = useState(false);
-  const [mobilePanelExpanded, setMobilePanelExpanded] = useState(true);
+  const [mobilePanelExpanded, setMobilePanelExpanded] = useState(false);
   
   // Track group drag state for real-time visual updates
   const [groupDragState, setGroupDragState] = useState<{
@@ -1216,28 +1216,6 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, onAcce
           </div>
         </div>
       )}
-      {/* Save / Save Copy icon for mobile/iPhone view */}
-      <div className="fixed top-20 right-4 z-[2000] flex items-center md:hidden mr-12">
-        <button
-          data-testid="canvas-save-button-mobile"
-          onClick={handleSave}
-          className={`p-3 rounded-full text-white shadow-lg transition-colors ${
-            isReadOnlyShowcase
-              ? 'bg-teal-600 hover:bg-teal-700 active:bg-teal-800'
-              : 'bg-blue-600 hover:bg-blue-700 active:bg-blue-800'
-          }`}
-          disabled={saving}
-          aria-label={isReadOnlyShowcase ? 'Save Copy to Your Account' : 'Save Design'}
-        >
-          {saving ? (
-            <svg className="animate-spin w-6 h-6" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" stroke="white" strokeWidth="4" fill="none" opacity="0.3"/><path d="M12 2a10 10 0 0 1 10 10" stroke="white" strokeWidth="4" fill="none"/></svg>
-          ) : saveSuccess ? (
-            <span className="text-xs font-bold">Saved!</span>
-          ) : (
-            <Save size={24} />
-          )}
-        </button>
-      </div>
       {/* Save / Save Copy button for desktop view */}
       <div className="fixed top-3 right-3 z-[2000] hidden md:flex items-center">
         <button
@@ -1255,14 +1233,37 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, onAcce
       </div>
       {/* Left Panel: Architecture Components */}
       <aside className={`w-full md:w-1/5 md:min-w-[300px] ${mobilePanelExpanded ? 'h-[40%]' : 'h-auto'} md:h-full bg-gray-50 dark:bg-neutral-800 border-r border-gray-200 dark:border-neutral-700 flex flex-col transition-all duration-300`}>
-        {/* Mobile Toggle Header */}
-        <button
-          onClick={() => setMobilePanelExpanded(!mobilePanelExpanded)}
-          className="md:hidden flex items-center justify-between w-full p-3 border-b border-gray-200 dark:border-neutral-700 bg-gray-100 dark:bg-neutral-700"
-        >
-          <span className="text-xs font-bold text-gray-500 dark:text-gray-400">TOOL PANEL</span>
-          {mobilePanelExpanded ? <ChevronUp size={18} className="text-gray-500 dark:text-gray-400" /> : <ChevronDown size={18} className="text-gray-500 dark:text-gray-400" />}
-        </button>
+        {/* Mobile Toolbar: panel toggle + Save */}
+        <div className="md:hidden flex items-center justify-between gap-3 w-full px-3 py-2 border-b border-gray-200 dark:border-neutral-700 bg-gray-100 dark:bg-neutral-700">
+          <button
+            type="button"
+            onClick={() => setMobilePanelExpanded(!mobilePanelExpanded)}
+            aria-expanded={mobilePanelExpanded}
+            className="flex items-center gap-1.5 py-1 text-xs font-bold text-gray-500 dark:text-gray-400"
+          >
+            <span>TOOL PANEL</span>
+            {mobilePanelExpanded ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
+          </button>
+          <button
+            type="button"
+            data-testid="canvas-save-button-mobile"
+            onClick={handleSave}
+            disabled={saving}
+            aria-label={isReadOnlyShowcase ? 'Save Copy to Your Account' : 'Save Design'}
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold text-white shadow-sm transition-colors disabled:opacity-70 ${
+              isReadOnlyShowcase
+                ? 'bg-teal-600 hover:bg-teal-700 active:bg-teal-800'
+                : 'bg-blue-600 hover:bg-blue-700 active:bg-blue-800'
+            }`}
+          >
+            {saving ? (
+              <svg className="animate-spin w-3.5 h-3.5" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" stroke="white" strokeWidth="4" fill="none" opacity="0.3"/><path d="M12 2a10 10 0 0 1 10 10" stroke="white" strokeWidth="4" fill="none"/></svg>
+            ) : (
+              <Save size={14} />
+            )}
+            <span>{saving ? 'Saving…' : saveSuccess ? 'Saved' : isReadOnlyShowcase ? 'Save Copy' : 'Save'}</span>
+          </button>
+        </div>
         
         {/* Collapsible Content */}
         <div className={`${mobilePanelExpanded ? 'flex' : 'hidden'} md:flex flex-col gap-6 p-6 overflow-y-auto custom-scrollbar flex-1`}>
