@@ -376,6 +376,16 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, refres
       case 'firewall':
       case 'monitor':
       case 'text-box':
+      case 'llm':
+      case 'slm':
+      case 'vllm':
+      case 'llmd':
+      case 'kv-cache':
+      case 'vector-db':
+      case 'agent-orchestrator':
+      case 'guardrail':
+      case 'model-router':
+      case 'embedding-model':
         const componentDef = ARCHITECTURE_COMPONENTS[type as keyof typeof ARCHITECTURE_COMPONENTS];
         newObj = {
           ...baseObj,
@@ -913,9 +923,75 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, refres
     setScale(newScale);
   };
 
+  const fitToViewport = useCallback(() => {
+    const items = canvasState.objects;
+    const groups = canvasState.designGroups || [];
+    if (!items.length && !groups.length) {
+      setScale(1);
+      dispatch({ type: 'UPDATE_STAGE', payload: { x: 0, y: 0 } });
+      return;
+    }
+    let minX = Infinity;
+    let minY = Infinity;
+    let maxX = -Infinity;
+    let maxY = -Infinity;
+    for (const obj of items) {
+      if (!Number.isFinite(obj.x) || !Number.isFinite(obj.y)) continue;
+      const w = Number.isFinite(obj.width) ? obj.width : 100;
+      const h = Number.isFinite(obj.height) ? obj.height : 100;
+      minX = Math.min(minX, obj.x);
+      minY = Math.min(minY, obj.y);
+      maxX = Math.max(maxX, obj.x + w);
+      maxY = Math.max(maxY, obj.y + h);
+    }
+    for (const g of groups as Array<{ x?: number; y?: number; width?: number; height?: number; uidata?: { x?: number; y?: number; width?: number; height?: number } }>) {
+      const gx = g.x ?? g.uidata?.x;
+      const gy = g.y ?? g.uidata?.y;
+      if (!Number.isFinite(gx) || !Number.isFinite(gy)) continue;
+      const gw = Number.isFinite(g.width ?? g.uidata?.width) ? (g.width ?? g.uidata?.width)! : 200;
+      const gh = Number.isFinite(g.height ?? g.uidata?.height) ? (g.height ?? g.uidata?.height)! : 160;
+      minX = Math.min(minX, gx!);
+      minY = Math.min(minY, gy! - 30);
+      maxX = Math.max(maxX, gx! + gw);
+      maxY = Math.max(maxY, gy! + gh);
+    }
+    if (!Number.isFinite(minX) || !Number.isFinite(minY) || !Number.isFinite(maxX) || !Number.isFinite(maxY)) {
+      setScale(1);
+      dispatch({ type: 'UPDATE_STAGE', payload: { x: 0, y: 0 } });
+      return;
+    }
+    const contentWidth = Math.max(1, maxX - minX);
+    const contentHeight = Math.max(1, maxY - minY);
+    const pad = 72;
+    const availW = Math.max(200, stageDimensions.width - pad * 2);
+    const availH = Math.max(200, stageDimensions.height - pad * 2);
+    const nextScale = Math.max(
+      SCALE_MIN,
+      Math.min(1, Math.min(availW / contentWidth, availH / contentHeight)),
+    );
+    const nextX = (stageDimensions.width - contentWidth * nextScale) / 2 - minX * nextScale;
+    const nextY = (stageDimensions.height - contentHeight * nextScale) / 2 - minY * nextScale;
+    setScale(nextScale);
+    dispatch({ type: 'UPDATE_STAGE', payload: { x: nextX, y: nextY } });
+  }, [canvasState.objects, canvasState.designGroups, stageDimensions.width, stageDimensions.height]);
+
+  const didAutoFitRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (
+      !loading &&
+      !authLoading &&
+      loadedCacheKey === localCacheKey &&
+      canvasState.objects.length > 0 &&
+      stageDimensions.width > 100 &&
+      didAutoFitRef.current !== localCacheKey
+    ) {
+      didAutoFitRef.current = localCacheKey;
+      fitToViewport();
+    }
+  }, [loading, authLoading, loadedCacheKey, localCacheKey, canvasState.objects.length, stageDimensions.width, fitToViewport]);
+
   const resetZoom = () => {
-    setScale(1);
-    dispatch({ type: 'UPDATE_STAGE', payload: { x: 0, y: 0 } });
+    fitToViewport();
   };
 
   if (authLoading || loading || loadedCacheKey !== localCacheKey) {
@@ -1228,6 +1304,39 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, refres
               </svg>
               <span className="text-[8px] font-semibold text-center leading-tight">TEXT</span>
             </button>
+          </div>
+        </div>
+
+        <div>
+          <h4 className="text-xs font-bold text-gray-500 dark:text-gray-400 mb-3 flex items-center gap-2">
+            <Server size={14} /> AI &amp; INFERENCE
+          </h4>
+          <div className="grid grid-cols-3 gap-2">
+            {(
+              [
+                ['llm', 'LLM'],
+                ['slm', 'SLM'],
+                ['vllm', 'vLLM'],
+                ['llmd', 'llm-d'],
+                ['kv-cache', 'KV CACHE'],
+                ['vector-db', 'VECTOR DB'],
+                ['model-router', 'ROUTER'],
+                ['agent-orchestrator', 'AGENT'],
+                ['guardrail', 'GUARDRAIL'],
+                ['embedding-model', 'EMBED'],
+              ] as const
+            ).map(([type, label]) => (
+              <button
+                key={type}
+                onClick={() => addObject(type)}
+                className="flex flex-col items-center justify-center p-3 bg-white dark:bg-neutral-700 border border-gray-200 dark:border-neutral-600 rounded-lg hover:bg-purple-50 dark:hover:bg-purple-900/20 hover:border-purple-400 transition-all text-gray-900 dark:text-gray-100"
+              >
+                <svg viewBox="0 0 24 24" className="w-6 h-6 mb-1" fill="none" stroke={ARCHITECTURE_COMPONENTS[type].color} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <path d={ARCHITECTURE_COMPONENTS[type].iconPath} />
+                </svg>
+                <span className="text-[8px] font-semibold text-center leading-tight">{label}</span>
+              </button>
+            ))}
           </div>
         </div>
 
@@ -1751,6 +1860,7 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, refres
             <ConnectionRenderer
               connections={canvasState.connections}
               objects={canvasState.objects}
+              designGroups={canvasState.designGroups}
               groupDragState={groupDragState}
               activeConnectionIndex={activeConnectionIndex}
               onConnectionClick={(index) => {
@@ -1838,7 +1948,9 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, refres
           const architecturalTypes = [
             'api-gateway', 'microservice', 'database', 'cache', 'message-queue', 
             'load-balancer', 'storage', 'cdn', 'lambda', 'container', 'kubernetes', 
-            'cloud', 'server', 'user', 'mobile-app', 'web-app', 'firewall', 'monitor'
+            'cloud', 'server', 'user', 'mobile-app', 'web-app', 'firewall', 'monitor',
+            'llm', 'slm', 'vllm', 'llmd', 'kv-cache', 'vector-db',
+            'agent-orchestrator', 'guardrail', 'model-router', 'embedding-model'
           ];
           const isEditableType = editingObj && (
             editingObj.type === 'text' || 

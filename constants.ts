@@ -279,5 +279,86 @@ export const ARCHITECTURE_COMPONENTS = {
     height: 80,
     // Document with text lines
     iconPath: 'M6 2 L16 2 L20 6 L20 22 L6 22 Z M16 2 L16 6 L20 6 M8 10 L16 10 M8 13 L16 13 M8 16 L12 16'
+  },
+  // AI & LLM inference architecture components
+  'llm': {
+    label: 'LLM',
+    color: '#8B5CF6',
+    width: 95,
+    height: 85,
+    // Neural nodes + sparkle star
+    iconPath: 'M12 2 L14 8 L20 10 L14 12 L12 18 L10 12 L4 10 L10 8 Z M18 15 L19 18 L22 19 L19 20 L18 23 L17 20 L14 19 L17 18 Z'
+  },
+  'slm': {
+    label: 'SLM',
+    color: '#A78BFA',
+    width: 85,
+    height: 80,
+    // Compact AI microchip
+    iconPath: 'M7 7 L17 7 L17 17 L7 17 Z M10 10 L14 10 L14 14 L10 14 Z M9 3 L9 7 M15 3 L15 7 M9 17 L9 21 M15 17 L15 21 M3 9 L7 9 M3 15 L7 15 M17 9 L21 9 M17 15 L21 15'
+  },
+  'vllm': {
+    label: 'vLLM',
+    color: '#EC4899',
+    width: 95,
+    height: 80,
+    // Paged GPU tensor engine (V + parallel compute bars)
+    iconPath: 'M3 5 L8 19 L13 5 M15 6 L21 6 M15 10 L21 10 M15 14 L21 14 M15 18 L21 18'
+  },
+  'llmd': {
+    label: 'llm-d',
+    color: '#F43F5E',
+    width: 95,
+    height: 80,
+    // Distributed inference cluster router
+    iconPath: 'M12 3 L12 8 M12 8 L5 13 M12 8 L19 13 M3 14 L8 14 L8 20 L3 20 Z M10 14 L14 14 L14 20 L10 20 Z M16 14 L21 14 L21 20 L16 20 Z M12 8 L12 14'
+  },
+  'kv-cache': {
+    label: 'KV Cache',
+    color: '#F59E0B',
+    width: 95,
+    height: 75,
+    // Key-value paged memory blocks + bolt
+    iconPath: 'M3 4 L11 4 L11 10 L3 10 Z M13 4 L21 4 L21 10 L13 10 Z M3 14 L11 14 L11 20 L3 20 Z M17 12 L14 16 L17 16 L15 21 L20 15 L17 15 Z'
+  },
+  'vector-db': {
+    label: 'Vector DB',
+    color: '#06B6D4',
+    width: 90,
+    height: 100,
+    // Cylinder with vector diamond
+    iconPath: 'M4 6 C4 4 7.5 2 12 2 C16.5 2 20 4 20 6 M4 6 L4 18 C4 20 7.5 22 12 22 C16.5 22 20 20 20 18 L20 6 M4 6 C4 8 7.5 10 12 10 C16.5 10 20 8 20 6 M12 12 L15 15 L12 18 L9 15 Z'
+  },
+  'agent-orchestrator': {
+    label: 'Agent Orch.',
+    color: '#10B981',
+    width: 105,
+    height: 85,
+    // Hub-and-spoke agent loop
+    iconPath: 'M12 9 C13.7 9 15 10.3 15 12 C15 13.7 13.7 15 12 15 C10.3 15 9 13.7 9 12 C9 10.3 10.3 9 12 9 Z M12 3 L12 9 M12 15 L12 21 M4 7 L9.5 10.5 M20 7 L14.5 10.5 M4 17 L9.5 13.5 M20 17 L14.5 13.5'
+  },
+  'guardrail': {
+    label: 'Guardrail',
+    color: '#EF4444',
+    width: 95,
+    height: 90,
+    // Security policy shield with inspection bars
+    iconPath: 'M12 2 L20 5 L20 12 C20 17 16.5 20.5 12 22 C7.5 20.5 4 17 4 12 L4 5 Z M8 9 L16 9 M8 13 L14 13 M8 17 L12 17'
+  },
+  'model-router': {
+    label: 'Model Router',
+    color: '#6366F1',
+    width: 100,
+    height: 80,
+    // Multi-model routing switch
+    iconPath: 'M3 12 L9 12 M9 12 L15 6 L21 6 M9 12 L21 12 M9 12 L15 18 L21 18 M18 4 L21 6 L18 8 M18 10 L21 12 L18 14 M18 16 L21 18 L18 20'
+  },
+  'embedding-model': {
+    label: 'Embeddings',
+    color: '#14B8A6',
+    width: 95,
+    height: 80,
+    // Text-to-vector transform matrix
+    iconPath: 'M3 5 L9 5 L9 19 L3 19 Z M5 9 L7 9 M5 12 L7 12 M5 15 L7 15 M9 12 L14 12 M12 10 L14 12 L12 14 M15 5 L21 5 L21 9 L15 9 Z M15 10 L21 10 L21 14 L15 14 Z M15 15 L21 15 L21 19 L15 19 Z'
   }
 };

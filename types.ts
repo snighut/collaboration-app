@@ -42,7 +42,10 @@ export type AssetType = 'text' | 'image' | 'svg' | 'color' | 'line' | 'arrow' | 
   // Architectural components
   'api-gateway' | 'microservice' | 'database' | 'cache' | 'message-queue' | 'load-balancer' | 
   'storage' | 'cdn' | 'lambda' | 'container' | 'kubernetes' | 'cloud' | 'server' | 'user' | 
-  'mobile-app' | 'web-app' | 'firewall' | 'monitor' | 'text-box';
+  'mobile-app' | 'web-app' | 'firewall' | 'monitor' | 'text-box' |
+  // AI & LLM inference components
+  'llm' | 'slm' | 'vllm' | 'llmd' | 'kv-cache' | 'vector-db' |
+  'agent-orchestrator' | 'guardrail' | 'model-router' | 'embedding-model';
 
 export interface Achievement {
   id: string;

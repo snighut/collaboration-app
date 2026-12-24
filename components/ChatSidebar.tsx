@@ -5,6 +5,7 @@ import { Send, Loader2, Bot, X, Sparkles, ExternalLink, Plus, FileImage, FileTex
 import { askMistral } from '../app/actions/chat';
 import { useRouter } from 'next/navigation';
 import { useAuth } from './AuthProvider';
+import { supabase } from '../lib/supabaseClient';
 import { readChatStream, ChatStreamError, CHAT_PHASE_LABELS, type ChatPhase } from '../lib/chatStream';
 import { answerChatAttachment, MAX_ATTACHMENT_PROMPT_LENGTH, validateChatAttachmentSelection } from '../lib/chatAttachments';
 import { prepareChatHistory } from '../lib/chatHistory';
@@ -283,6 +284,18 @@ const ChatSidebar: React.FC<{ sourceDesignId?: string }> = ({ sourceDesignId }) 
       setGenerationNotice('Sign in to generate and save a design draft. Your request has been kept.');
       return;
     }
+    let activeAccessToken = session.access_token;
+    const expiresAtMs = (session.expires_at ?? 0) * 1000;
+    if (!expiresAtMs || expiresAtMs - Date.now() < 25 * 60 * 1000) {
+      try {
+        const { data } = await supabase.auth.refreshSession();
+        if (data.session?.access_token) {
+          activeAccessToken = data.session.access_token;
+        }
+      } catch {
+        // Proceed with existing token if refresh fails transiently.
+      }
+    }
     const query = inputValue.trim();
     if (query.length > 2000) {
       setGenerationNotice('Design requests must be at most 2,000 characters. Shorten this request or discuss requirements in Chat first.');
@@ -294,7 +307,7 @@ const ChatSidebar: React.FC<{ sourceDesignId?: string }> = ({ sourceDesignId }) 
     const controller = new AbortController();
     generationAbort.current = controller;
     const isCurrent = () => conversationVersion.current === version;
-    const cancellation = createDesignGenerationCancellation(session.access_token, {
+    const cancellation = createDesignGenerationCancellation(activeAccessToken, {
       signal: controller.signal,
       onStateChange: state => { if (isCurrent()) setGenerationStopState(state); },
       onError: message => { if (isCurrent()) setGenerationNotice(message); },
@@ -326,7 +339,7 @@ const ChatSidebar: React.FC<{ sourceDesignId?: string }> = ({ sourceDesignId }) 
         query, history: context.history,
         ...(refineAsNewDraft && isDesignId(sourceDesignId) ? { designId: sourceDesignId } : {}),
         options: DEFAULT_GENERATION_OPTIONS,
-      }, session.access_token, {
+      }, activeAccessToken, {
         signal: controller.signal,
         onProgress: progress => {
           if (!isCurrent()) return;
