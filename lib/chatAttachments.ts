@@ -42,8 +42,16 @@ export async function answerChatAttachment(prompt: string, file: File, accessTok
     if (!answer.trim()) throw new Error('The model returned an empty answer.');
     return answer;
   }
-  const payload: unknown = await response.json();
+  let payload: unknown = null;
+  try {
+    payload = await response.json();
+  } catch {
+    payload = null;
+  }
   if (!response.ok) {
+    if (response.status === 413) {
+      throw new Error('The upload exceeds the 10 MiB file limit.');
+    }
     if (response.status === 429) {
       throw new Error('Anonymous chat limit reached. Please try again in a minute.');
     }

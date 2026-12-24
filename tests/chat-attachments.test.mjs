@@ -167,3 +167,27 @@ test('attachment proxy returns progress immediately without buffering the upstre
   upstream.close();
   reader.releaseLock();
 });
+
+test('attachment client surfaces clean errors instead of JSON parse crashes on HTML proxy responses', async (t) => {
+  t.mock.method(globalThis, 'fetch', async () =>
+    new Response('<html><head><title>413 Request Entity Too Large</title></head></html>', {
+      status: 413,
+      headers: { 'Content-Type': 'text/html' },
+    }),
+  );
+  await assert.rejects(
+    answerChatAttachment('Describe this image', image()),
+    /10 MiB file limit/,
+  );
+
+  t.mock.method(globalThis, 'fetch', async () =>
+    new Response('<html><head><title>502 Bad Gateway</title></head></html>', {
+      status: 502,
+      headers: { 'Content-Type': 'text/html' },
+    }),
+  );
+  await assert.rejects(
+    answerChatAttachment('Describe this image', image()),
+    /could not be processed/,
+  );
+});

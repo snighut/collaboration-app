@@ -106,7 +106,12 @@ export async function POST(request: Request): Promise<Response> {
         'X-Accel-Buffering': 'no',
       } });
     }
-    const payload: unknown = await response.json();
+    let payload: unknown = null;
+    try {
+      payload = await response.json();
+    } catch {
+      payload = null;
+    }
     const headers = new Headers();
     const retryAfter = response.headers.get('retry-after');
     if (retryAfter) headers.set('Retry-After', retryAfter);
