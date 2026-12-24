@@ -19,7 +19,6 @@ const analysisSource = (
 const {
   extractCanvasFlows,
   lintArchitecture,
-  estimateArchitectureCost,
   simulateNodeOutage,
   extractArchitectureADRs,
   exportToMermaid,
@@ -194,14 +193,6 @@ test('lintArchitecture flags single-replica SPOF and missing observability witho
   assert.equal(report.findings.some((f) => f.id === 'sec-missing-ai-guardrail'), false);
 });
 
-test('estimateArchitectureCost sums vCPU, RAM, GPU, and storage live from runtimeSpec', () => {
-  const { objects, connections } = sampleGraph();
-  const cost = estimateArchitectureCost(objects, connections);
-  assert.equal(cost.totalGpus, 4); // vllm: 2 replicas * 2 GPU
-  assert.ok(cost.monthlyUsd > 4500);
-  assert.equal(cost.byNode[0].nodeName, 'vllm');
-});
-
 test('simulateNodeOutage traces upstream blast radius and surfaces recovery notes', () => {
   const { objects, connections } = sampleGraph();
   const sim = simulateNodeOutage('vllm', objects, connections);
@@ -277,10 +268,10 @@ test('upsertCanvasFlow and deleteCanvasFlow persist manual flows without clobber
   assert.equal(extractCanvasFlows(deleted, connections).some((f) => f.name === 'Strict Policy Check'), false);
 });
 
-test('custom ADR CRUD, derived ADR dismissal, pricing profiles, and per-node cost overrides work cleanly', () => {
+test('custom ADR CRUD and derived ADR dismissal work cleanly', () => {
   const { objects, connections } = sampleGraph();
 
-  // 1. Add a custom ADR & edit a derived ADR & delete a derived ADR
+  // Add a custom ADR & delete a derived ADR
   let ctx = upsertCustomADR(undefined, {
     title: 'Use PrivateLink for all LLM calls',
     status: 'Proposed',
@@ -299,34 +290,4 @@ test('custom ADR CRUD, derived ADR dismissal, pricing profiles, and per-node cos
   ctx = deleteADR(ctx, vllmDerived);
   adrs = extractArchitectureADRs(objects, connections, ctx);
   assert.equal(adrs.some((a) => a.nodeName === 'vllm'), false);
-
-  // 2. Pricing profiles & custom node monthly cost override
-  const onDemand = estimateArchitectureCost(objects, connections, 'cloud-on-demand');
-  const reserved = estimateArchitectureCost(objects, connections, 'reserved-1yr');
-  const homelab = estimateArchitectureCost(objects, connections, 'homelab');
-  assert.ok(reserved.monthlyUsd < onDemand.monthlyUsd);
-  assert.ok(homelab.monthlyUsd < reserved.monthlyUsd);
-
-  const customObjects = objects.map((o) =>
-    o.name === 'vllm'
-      ? { ...o, context: { ...o.context, runtimeSpec: { ...o.context.runtimeSpec, monthlyCostOverrideUsd: 950 } } }
-      : o,
-  );
-  const overridden = estimateArchitectureCost(customObjects, connections, 'cloud-on-demand');
-  const vllmCost = overridden.byNode.find((n) => n.nodeName === 'vllm');
-  assert.equal(vllmCost.monthlyUsd, 950);
-  assert.equal(vllmCost.isCustomCost, true);
-
-  // 3. Backend-supplied pricing catalog rates dynamically change estimate
-  const customCatalog = {
-    currency: 'USD',
-    source: 'design-service',
-    updatedAt: '2026-12-24',
-    unitRates: { vcpuMonthlyUsd: 50, memoryGiMonthlyUsd: 10, gpuMonthlyUsd: 2500, storageGiMonthlyUsd: 0.2 },
-    profiles: [
-      { id: 'cloud-on-demand', label: 'Cloud On-Demand', description: 'Custom backend rates', computeMultiplier: 1, storageRatePerGi: 0.2 },
-    ],
-  };
-  const backendPriced = estimateArchitectureCost(objects, connections, 'cloud-on-demand', customCatalog);
-  assert.ok(backendPriced.monthlyUsd > onDemand.monthlyUsd * 1.8);
 });

@@ -4,35 +4,28 @@ import React, { useMemo, useState } from 'react';
 import {
   X,
   Scale,
-  DollarSign,
   FileCode2,
   Copy,
   Check,
   Download,
   Sparkles,
-  Cpu,
   Plus,
   Pencil,
   Trash2,
-  RotateCcw,
 } from 'lucide-react';
 import type { CanvasObject, Connection, DesignGroup } from '../types';
 import type { IacProvider } from '../lib/nodeInspector';
 import {
-  DEFAULT_PRICING_CATALOG,
   exportToInfrastructureBundle,
   exportToMarkdownRFC,
   exportToMermaid,
   isArchNode,
   type AdrStatus,
   type ArchitectureADR,
-  type ArchitectureCostEstimate,
   type CustomADRInput,
-  type PricingCatalog,
-  type PricingProfileId,
 } from '../lib/architectureAnalysis';
 
-export type ReviewDrawerTab = 'adrs' | 'cost' | 'export';
+export type ReviewDrawerTab = 'adrs' | 'export';
 
 interface ArchitectureReviewDrawerProps {
   designName: string;
@@ -40,10 +33,7 @@ interface ArchitectureReviewDrawerProps {
   objects: CanvasObject[];
   connections: Connection[];
   designGroups: DesignGroup[];
-  cost: ArchitectureCostEstimate;
   adrs: ArchitectureADR[];
-  pricingProfile: PricingProfileId;
-  pricingCatalog?: PricingCatalog;
   initialTab: ReviewDrawerTab;
   readOnly?: boolean;
   onClose: () => void;
@@ -51,8 +41,6 @@ interface ArchitectureReviewDrawerProps {
   onAskAI: (prompt: string, selectedNodeName?: string) => void;
   onSaveADR: (input: CustomADRInput) => void;
   onDeleteADR: (adr: ArchitectureADR) => void;
-  onChangePricingProfile: (profile: PricingProfileId) => void;
-  onUpdateNodeCostOverride: (nodeName: string, overrideUsd: number | null) => void;
 }
 
 type ExportKind = 'mermaid' | 'rfc' | 'terraform' | 'kubernetes';
@@ -82,10 +70,7 @@ const ArchitectureReviewDrawer: React.FC<ArchitectureReviewDrawerProps> = ({
   objects,
   connections,
   designGroups,
-  cost,
   adrs,
-  pricingProfile,
-  pricingCatalog = DEFAULT_PRICING_CATALOG,
   initialTab,
   readOnly = false,
   onClose,
@@ -93,8 +78,6 @@ const ArchitectureReviewDrawer: React.FC<ArchitectureReviewDrawerProps> = ({
   onAskAI,
   onSaveADR,
   onDeleteADR,
-  onChangePricingProfile,
-  onUpdateNodeCostOverride,
 }) => {
   const [activeTab, setActiveTab] = useState<ReviewDrawerTab>(initialTab);
   const [exportKind, setExportKind] = useState<ExportKind>('mermaid');
@@ -103,10 +86,6 @@ const ArchitectureReviewDrawer: React.FC<ArchitectureReviewDrawerProps> = ({
 
   // Manual ADR add/edit form state
   const [adrForm, setAdrForm] = useState<CustomADRInput | null>(null);
-
-  // Per-node custom cost inline editor state
-  const [editingCostNode, setEditingCostNode] = useState<string | null>(null);
-  const [costDraftValue, setCostDraftValue] = useState<string>('');
 
   React.useEffect(() => {
     setActiveTab(initialTab);
@@ -120,7 +99,7 @@ const ArchitectureReviewDrawer: React.FC<ArchitectureReviewDrawerProps> = ({
       case 'mermaid':
         return exportToMermaid(objects, connections, designGroups);
       case 'rfc':
-        return exportToMarkdownRFC(designName, objects, connections, designGroups, designContext, pricingCatalog);
+        return exportToMarkdownRFC(designName, objects, connections, designGroups, designContext);
       case 'terraform':
         return exportToInfrastructureBundle(objects, connections, 'terraform', provider);
       case 'kubernetes':
@@ -166,9 +145,6 @@ const ArchitectureReviewDrawer: React.FC<ArchitectureReviewDrawerProps> = ({
     return 'bg-emerald-100 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300';
   };
 
-  const catalogProfiles = pricingCatalog.profiles.length > 0 ? pricingCatalog.profiles : DEFAULT_PRICING_CATALOG.profiles;
-  const activePricing = catalogProfiles.find((p) => p.id === pricingProfile) ?? catalogProfiles[0];
-
   return (
     <aside
       aria-label="Architecture Review Workbench"
@@ -194,7 +170,7 @@ const ArchitectureReviewDrawer: React.FC<ArchitectureReviewDrawerProps> = ({
       </div>
 
       {/* Tabs */}
-      <div className="grid grid-cols-3 border-b border-gray-200 dark:border-neutral-800 bg-gray-50 dark:bg-neutral-950/60 p-1 gap-1 text-[11px] font-medium">
+      <div className="grid grid-cols-2 border-b border-gray-200 dark:border-neutral-800 bg-gray-50 dark:bg-neutral-950/60 p-1 gap-1 text-[11px] font-medium">
         <button
           type="button"
           onClick={() => setActiveTab('adrs')}
@@ -206,18 +182,6 @@ const ArchitectureReviewDrawer: React.FC<ArchitectureReviewDrawerProps> = ({
         >
           <Scale size={13} />
           <span>ADRs ({adrs.length})</span>
-        </button>
-        <button
-          type="button"
-          onClick={() => setActiveTab('cost')}
-          className={`flex items-center justify-center gap-1 py-1.5 px-1.5 rounded-lg transition-colors ${
-            activeTab === 'cost'
-              ? 'bg-white dark:bg-neutral-800 text-teal-600 dark:text-teal-400 shadow-sm'
-              : 'text-gray-600 dark:text-gray-400 hover:text-gray-900 dark:hover:text-gray-200'
-          }`}
-        >
-          <DollarSign size={13} />
-          <span>Cost</span>
         </button>
         <button
           type="button"
@@ -462,182 +426,6 @@ const ArchitectureReviewDrawer: React.FC<ArchitectureReviewDrawerProps> = ({
                 </section>
               ))
             )}
-          </div>
-        )}
-
-        {activeTab === 'cost' && (
-          <div className="space-y-3">
-            {/* Pricing Profile Switcher */}
-            <div className="space-y-1.5">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-[10px] font-bold uppercase tracking-wider text-gray-500 dark:text-gray-400">
-                  Pricing Profile
-                </span>
-                <span className="text-[10px] text-gray-500 dark:text-gray-400 font-mono">
-                  Rates: {pricingCatalog.source}
-                </span>
-              </div>
-              <div className="grid grid-cols-2 gap-1.5">
-                {catalogProfiles.map((p) => (
-                  <button
-                    key={p.id}
-                    type="button"
-                    onClick={() => onChangePricingProfile(p.id)}
-                    className={`text-left px-2.5 py-1.5 rounded-lg border text-[11px] transition-colors ${
-                      pricingProfile === p.id
-                        ? 'bg-teal-600 text-white border-teal-600 font-semibold'
-                        : 'border-gray-200 dark:border-neutral-700 text-gray-700 dark:text-gray-300 hover:border-teal-400'
-                    }`}
-                  >
-                    {p.label}
-                  </button>
-                ))}
-              </div>
-              <p className="text-[10px] text-gray-500 dark:text-gray-400">
-                {activePricing.description}
-              </p>
-            </div>
-
-            <div className="rounded-xl border border-teal-200 dark:border-teal-900 bg-teal-50/50 dark:bg-teal-950/30 p-3">
-              <div className="text-[10px] font-bold uppercase tracking-wider text-teal-700 dark:text-teal-300">
-                Monthly Estimate ({activePricing.label})
-              </div>
-              <div className="text-2xl font-bold text-gray-900 dark:text-white mt-0.5">
-                ~${cost.monthlyUsd.toLocaleString()} / mo
-              </div>
-              <div className="mt-2 grid grid-cols-4 gap-2 text-[11px] text-gray-700 dark:text-gray-300">
-                <div className="rounded-lg bg-white/70 dark:bg-neutral-900/70 p-2 text-center">
-                  <div className="font-bold">{cost.totalVcpu}</div>
-                  <div className="text-[10px] text-gray-500">vCPU</div>
-                </div>
-                <div className="rounded-lg bg-white/70 dark:bg-neutral-900/70 p-2 text-center">
-                  <div className="font-bold">{cost.totalMemoryGi}G</div>
-                  <div className="text-[10px] text-gray-500">RAM</div>
-                </div>
-                <div className="rounded-lg bg-white/70 dark:bg-neutral-900/70 p-2 text-center">
-                  <div className="font-bold text-purple-600 dark:text-purple-400">{cost.totalGpus}</div>
-                  <div className="text-[10px] text-gray-500">GPUs</div>
-                </div>
-                <div className="rounded-lg bg-white/70 dark:bg-neutral-900/70 p-2 text-center">
-                  <div className="font-bold">{cost.totalStorageGi}G</div>
-                  <div className="text-[10px] text-gray-500">SSD</div>
-                </div>
-              </div>
-            </div>
-
-            <p className="text-[11px] text-gray-500 dark:text-gray-400 flex items-center gap-1.5">
-              <Cpu size={13} className="shrink-0" />
-              <span>
-                {readOnly
-                  ? 'Estimated monthly compute & storage breakdown by component.'
-                  : 'Override any component\'s monthly `$` below (e.g. SaaS/API token spend) or tune replicas/GPUs in its Inspector.'}
-              </span>
-            </p>
-
-            <div className="space-y-1.5">
-              {cost.byNode.map((item) => {
-                const pct = cost.monthlyUsd > 0 ? Math.max(4, Math.round((item.monthlyUsd / cost.monthlyUsd) * 100)) : 0;
-                const isEditing = editingCostNode === item.nodeName;
-                return (
-                  <div
-                    key={item.nodeName}
-                    className="rounded-xl border border-gray-200 dark:border-neutral-800 hover:border-teal-400 dark:hover:border-teal-600 p-2.5 transition-colors space-y-1.5"
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <button
-                        type="button"
-                        onClick={() => onFocusNode(item.nodeName)}
-                        className="font-semibold truncate text-left hover:text-teal-600 dark:hover:text-teal-400"
-                      >
-                        {item.displayName}
-                      </button>
-
-                      {!readOnly && isEditing ? (
-                        <div className="flex items-center gap-1 shrink-0">
-                          <span className="text-gray-400">$</span>
-                          <input
-                            type="number"
-                            min={0}
-                            value={costDraftValue}
-                            onChange={(e) => setCostDraftValue(e.target.value)}
-                            className="w-20 px-1.5 py-0.5 rounded border border-teal-500 bg-white dark:bg-neutral-950 font-mono text-xs"
-                            aria-label={`Monthly USD override for ${item.displayName}`}
-                          />
-                          <button
-                            type="button"
-                            onClick={() => {
-                              const parsed = Number(costDraftValue);
-                              if (Number.isFinite(parsed) && parsed >= 0) {
-                                onUpdateNodeCostOverride(item.nodeName, Math.round(parsed));
-                              }
-                              setEditingCostNode(null);
-                            }}
-                            className="p-1 rounded bg-teal-600 text-white hover:bg-teal-700"
-                            aria-label="Save cost override"
-                          >
-                            <Check size={12} />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setEditingCostNode(null)}
-                            className="p-1 rounded border border-gray-300 dark:border-neutral-700"
-                            aria-label="Cancel cost edit"
-                          >
-                            <X size={12} />
-                          </button>
-                        </div>
-                      ) : (
-                        <div className="flex items-center gap-1.5 shrink-0">
-                          {item.isCustomCost && (
-                            <span className="text-[10px] px-1.5 py-0.5 rounded bg-purple-100 dark:bg-purple-950 text-purple-700 dark:text-purple-300 font-semibold">
-                              Custom
-                            </span>
-                          )}
-                          <span className="font-mono font-bold text-teal-700 dark:text-teal-300">
-                            ${item.monthlyUsd.toLocaleString()}/mo
-                          </span>
-                          {!readOnly && (
-                            <>
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setEditingCostNode(item.nodeName);
-                                  setCostDraftValue(String(item.monthlyUsd));
-                                }}
-                                title="Set custom monthly cost"
-                                aria-label={`Edit monthly cost for ${item.displayName}`}
-                                className="p-1 rounded hover:bg-gray-100 dark:hover:bg-neutral-800 text-gray-500"
-                              >
-                                <Pencil size={11} />
-                              </button>
-                              {item.isCustomCost && (
-                                <button
-                                  type="button"
-                                  onClick={() => onUpdateNodeCostOverride(item.nodeName, null)}
-                                  title="Reset to auto-calculated cost"
-                                  aria-label={`Reset cost for ${item.displayName}`}
-                                  className="p-1 rounded hover:bg-gray-100 dark:hover:bg-neutral-800 text-gray-500"
-                                >
-                                  <RotateCcw size={11} />
-                                </button>
-                              )}
-                            </>
-                          )}
-                        </div>
-                      )}
-                    </div>
-                    <div className="text-[10px] text-gray-500 dark:text-gray-400">
-                      {item.replicas}× · {item.vcpu} vCPU · {item.memoryGi}Gi RAM
-                      {item.gpu > 0 ? ` · ${item.gpu} GPU` : ''}
-                      {item.storageGi > 0 ? ` · ${item.storageGi}Gi SSD` : ''}
-                    </div>
-                    <div className="h-1.5 rounded-full bg-gray-200 dark:bg-neutral-800 overflow-hidden">
-                      <div className="h-full rounded-full bg-teal-500" style={{ width: `${pct}%` }} />
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
           </div>
         )}
 
