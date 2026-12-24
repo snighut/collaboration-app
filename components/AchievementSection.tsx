@@ -1,5 +1,5 @@
-
 import React from 'react';
+import { Server } from 'lucide-react';
 import { Achievement } from '../types';
 
 interface AchievementSectionProps {
@@ -10,41 +10,69 @@ interface AchievementSectionProps {
 const AchievementSection: React.FC<AchievementSectionProps> = ({ year, achievements }) => {
   return (
     <section id={`year-section-${year}`} className="scroll-mt-24">
-      <div className="flex items-baseline space-x-4 mb-4">
-        <h2 className="text-5xl font-black text-gray-200 dark:text-slate-700 select-none">{year}</h2>
-        <div className="h-px flex-1 bg-gray-100 dark:bg-slate-800" />
+      <div className="flex items-center gap-4 mb-4">
+        <h3 className="font-mono text-sm font-semibold tracking-wider text-neutral-500 dark:text-neutral-400 select-none">
+          {year}
+        </h3>
+        <div className="h-px flex-1 bg-neutral-200 dark:bg-neutral-800" />
       </div>
 
-      <div className="grid grid-cols-1 gap-5">
+      <div className="space-y-4">
         {achievements.length > 0 ? (
           achievements.map((achievement) => (
-            <div 
-              key={achievement.id} 
-              className="bg-white dark:bg-slate-800 p-6 rounded-3xl border border-gray-100 dark:border-slate-700 shadow-sm hover:shadow-xl dark:hover:shadow-2xl dark:hover:shadow-blue-900/20 transition-all duration-300 group relative overflow-hidden"
+            <article
+              key={achievement.id}
+              className="rounded-2xl border border-neutral-200/90 dark:border-neutral-800 bg-white dark:bg-neutral-900/60 p-6 transition-colors duration-200 hover:border-neutral-300 dark:hover:border-neutral-700"
             >
-              <div className="flex items-center gap-3 mb-3 flex-wrap">
-                {achievement.logoUrl && (
-                  <div className="w-10 h-10 rounded-xl border border-gray-100 dark:border-slate-600 p-2 bg-white dark:bg-slate-700 shadow-sm overflow-hidden flex items-center justify-center">
-                    <img src={achievement.logoUrl} alt="Logo" className="max-w-full max-h-full object-contain" />
+              <div className="flex items-start gap-4">
+                <div className="mt-0.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-neutral-200 dark:border-neutral-700/80 bg-neutral-50 dark:bg-neutral-800/90 p-2">
+                  {achievement.logoUrl ? (
+                    <img
+                      src={achievement.logoUrl}
+                      alt={achievement.organization ? `${achievement.organization} logo` : 'Organization logo'}
+                      className="max-h-full max-w-full object-contain"
+                    />
+                  ) : (
+                    <Server size={18} className="text-neutral-500 dark:text-neutral-400" aria-hidden="true" />
+                  )}
+                </div>
+
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+                    <h4 className="text-lg font-semibold tracking-tight text-neutral-900 dark:text-neutral-100 leading-snug">
+                      {achievement.title}
+                    </h4>
                   </div>
-                )}
-                <span className="px-4 py-1.5 bg-blue-50 dark:bg-blue-900/40 text-blue-600 dark:text-blue-400 text-[10px] font-bold rounded-full uppercase tracking-widest">
-                  {achievement.category}
-                </span>
-                <h3 className="text-2xl font-extrabold text-gray-900 dark:text-gray-100 group-hover:text-blue-600 dark:group-hover:text-blue-400 transition-colors leading-tight">
-                  {achievement.title}
-                </h3>
+
+                  {(achievement.organization || achievement.role) && (
+                    <p className="mt-0.5 text-sm text-neutral-500 dark:text-neutral-400">
+                      {[achievement.organization, achievement.role].filter(Boolean).join(' · ')}
+                    </p>
+                  )}
+
+                  <p className="mt-3 text-[15px] leading-7 font-normal text-neutral-600 dark:text-neutral-300">
+                    {achievement.description}
+                  </p>
+
+                  {achievement.highlights && achievement.highlights.length > 0 && (
+                    <div className="mt-4 flex flex-wrap gap-2">
+                      {achievement.highlights.map((item) => (
+                        <span
+                          key={item}
+                          className="rounded-md border border-neutral-200/80 dark:border-neutral-800 bg-neutral-50 dark:bg-neutral-800/60 px-2.5 py-0.5 text-xs font-medium text-neutral-600 dark:text-neutral-400"
+                        >
+                          {item}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                </div>
               </div>
-              <p className="text-gray-600 dark:text-gray-300 leading-relaxed text-lg font-medium">
-                {achievement.description}
-              </p>
-              
-              <div className="absolute top-0 right-0 w-32 h-32 bg-blue-50/30 dark:bg-blue-900/10 rounded-full -mr-16 -mt-16 group-hover:bg-blue-100/40 dark:group-hover:bg-blue-900/20 transition-colors" />
-            </div>
+            </article>
           ))
         ) : (
-          <div className="text-gray-400 dark:text-gray-500 italic py-6 text-lg">
-            No specific records available for this period.
+          <div className="text-neutral-400 dark:text-neutral-500 italic py-4 text-sm">
+            No records for this period.
           </div>
         )}
       </div>

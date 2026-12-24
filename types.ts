@@ -53,6 +53,9 @@ export interface Achievement {
   title: string;
   description: string;
   category: 'Academic' | 'Professional' | 'Internship' | 'Innovation';
+  organization?: string;
+  role?: string;
+  highlights?: string[];
   logoUrl?: string;
 }
 
