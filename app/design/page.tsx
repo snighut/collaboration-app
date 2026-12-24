@@ -104,7 +104,7 @@ function DesignPageContent() {
             </div>
           </div>
           {/* Desktop actions */}
-          <div className="hidden sm:flex items-center gap-2">
+          <div className="hidden sm:flex items-center gap-2 md:mr-28">
             <ProfileSignInMenu />
           </div>
           {/* Mobile actions: only menu button */}

@@ -18,7 +18,7 @@ const { canvasReducer } = await import(moduleUrl(await readSource('../lib/canvas
 const canvasLoadSource = (await readSource('../lib/designCanvasLoad.ts'))
   .replace("'./localCache'", JSON.stringify(cacheUrl))
   .replace("'./schemaTransform'", JSON.stringify(schemaUrl));
-const { loadCanvasDesign } = await import(moduleUrl(canvasLoadSource));
+const { buildForkContext, loadCanvasDesign } = await import(moduleUrl(canvasLoadSource));
 const { getDesign, getDesigns, saveDesign, updateDesignTitle, deleteDesign } =
   await import(moduleUrl(await readSource('../app/actions/designs.ts')));
 const { createDesign } = await import(moduleUrl(await readSource('../app/actions/createDesign.ts')));
@@ -245,4 +245,47 @@ test('thumbnail denial stays denied and is not cached as a public success', asyn
   assert.equal(response.status, 403);
   assert.equal(response.headers.get('cache-control'), 'private, no-store');
   assert.equal(await response.text(), 'Thumbnail unavailable');
+});
+
+test('anonymous local edits promote into the signed-in viewer cache after access check and fork context strips original ownership', async t => {
+  browserStorage(t);
+  const anonKey = getDesignCacheKey(id, null);
+  const signedInKey = getDesignCacheKey(id, 'fork-user');
+  setDesignCache(anonKey, {
+    id,
+    name: 'Visitor sandbox edits',
+    description: '',
+    thumbnail: null,
+    objects: [{ name: 'db', type: 'database', x: 777, y: 80, width: 140, height: 100, content: 'Database', zIndex: 1 }],
+    connections: [],
+    designGroups: [],
+    x: 0,
+    y: 0,
+  });
+  const publicShowcase = { ...fixture, isPublic: true, isOwner: false };
+  const loaded = await loadCanvasDesign(
+    signedInKey,
+    async () => ({ success: true, data: publicShowcase }),
+    true,
+    anonKey,
+  );
+  assert.equal(loaded.success, true);
+  assert.equal(loaded.promotedAnonymousDraft, true);
+  assert.equal(loaded.data.name, 'Visitor sandbox edits');
+  assert.equal(loaded.data.objects[0].x, 777);
+  assert.equal(loaded.data.isOwner, false);
+  assert.equal(getDesignCache(anonKey), null);
+  assert.equal(getDesignCache(signedInKey)?.name, 'Visitor sandbox edits');
+
+  const forked = buildForkContext(
+    {
+      pricingProfile: 'homelab',
+      generation: { ownerId: 'original-owner', visibility: 'public', runId: 'old-run', status: 'validated' },
+    },
+    'abc-123',
+  );
+  assert.equal(forked.pricingProfile, 'homelab');
+  assert.equal(forked.generation.ownerId, undefined);
+  assert.equal(forked.generation.visibility, undefined);
+  assert.equal(forked.generation.runId, 'fork-abc-123');
 });
