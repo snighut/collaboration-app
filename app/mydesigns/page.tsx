@@ -281,6 +281,7 @@ function MyDesigns() {
                       src={design.thumbnail}
                       alt={design.name}
                       accessToken={session?.access_token}
+                      isPublic={design.isPublic}
                       items={design.items}
                       connections={design.connections}
                       designGroups={design.designGroups}
@@ -426,6 +427,7 @@ function MyDesigns() {
                           src={design.thumbnail}
                           alt={design.name}
                           accessToken={session?.access_token}
+                          isPublic={design.isPublic}
                           items={design.items}
                           connections={design.connections}
                           designGroups={design.designGroups}
