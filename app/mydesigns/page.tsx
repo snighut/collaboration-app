@@ -3,7 +3,7 @@
 import { useState, useEffect, useTransition, useCallback, useRef } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
-import { getDesigns, deleteDesign } from '../actions/designs';
+import { getDesigns, deleteDesign, setDesignVisibility } from '../actions/designs';
 import { ThemeToggleButton } from '@/components/ThemeToggleButton';
 import { useTheme } from '../../components/ThemeProvider';
 import MenuIcon from '../../components/MenuIcon';
@@ -13,7 +13,7 @@ import ProfileSignInMenu from '@/components/ProfileSignInMenu';
 import ChatSidebar from '@/components/ChatSidebar';
 import Footer from '@/components/Footer';
 import { toast } from 'sonner';
-import { Home, Grid3x3, List, Plus, Loader2, ImageIcon, Edit, Trash2, Calendar, Clock, Eye, Mail, Github, Linkedin } from 'lucide-react';
+import { Home, Grid3x3, List, Plus, Loader2, ImageIcon, Edit, Trash2, Calendar, Clock, Eye, Globe, Lock } from 'lucide-react';
 import { useAuth } from '../../components/AuthProvider';
 import { Design } from '@/types';
 import { DesignThumbnail } from '@/components/DesignThumbnail';
@@ -30,6 +30,7 @@ function MyDesigns() {
   const [error, setError] = useState<string | null>(null);
   const [isPending, startTransition] = useTransition();
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [togglingVisibilityId, setTogglingVisibilityId] = useState<string | null>(null);
   const { session, loading: authLoading } = useAuth();
   const owner = session?.user.id || 'anonymous';
   const activeOwner = useRef(owner);
@@ -89,6 +90,30 @@ function MyDesigns() {
       }
       setDeletingId(null);
     });
+  };
+
+  const handleToggleVisibility = async (design: Design) => {
+    if (!session?.access_token) return;
+    const nextVisibility: 'public' | 'private' = design.isPublic ? 'private' : 'public';
+    setTogglingVisibilityId(design.id);
+    try {
+      const result = await setDesignVisibility(design.id, nextVisibility, session.access_token);
+      if (activeOwner.current !== owner) return;
+      if (result.success) {
+        setDesigns((prev) =>
+          prev.map((d) => (d.id === design.id ? { ...d, isPublic: result.isPublic } : d)),
+        );
+        toast.success(
+          result.isPublic
+            ? 'Published! Visitors can now view this architecture read-only.'
+            : 'Set to private. Only you can view this design.',
+        );
+      } else {
+        toast.error(result.error || 'Failed to update visibility');
+      }
+    } finally {
+      if (activeOwner.current === owner) setTogglingVisibilityId(null);
+    }
   };
 
   const formatDate = (dateString: string) => {
@@ -200,7 +225,7 @@ function MyDesigns() {
       <main className="pt-24 px-4 sm:px-8 pb-16">
         <div className="max-w-7xl mx-auto">
           {/* Stats Bar */}
-          <div className="mb-8 flex gap-4">
+          <div className="mb-8 flex flex-wrap items-center gap-4">
             <div className="flex items-center gap-4 bg-white/90 dark:bg-slate-900/80 px-6 py-4 rounded-xl border border-teal-200/80 dark:border-teal-900 shadow-sm shadow-teal-900/5">
               <span className="flex h-11 w-11 items-center justify-center rounded-xl bg-teal-100 text-teal-700 dark:bg-teal-500/15 dark:text-teal-300">
                 <Grid3x3 size={22} aria-hidden="true" />
@@ -210,6 +235,12 @@ function MyDesigns() {
                 <p data-testid="total-design-count" className="text-2xl font-bold tabular-nums text-teal-800 dark:text-teal-200">{designs.length}</p>
               </div>
             </div>
+            {!authLoading && !session && designs.length > 0 && (
+              <div className="inline-flex items-center gap-2 rounded-xl border border-sky-200/80 dark:border-slate-700 bg-white/90 dark:bg-slate-900/80 px-4 py-2.5 text-xs font-medium text-slate-600 dark:text-slate-300">
+                <Globe size={14} className="text-teal-600 dark:text-teal-400" aria-hidden="true" />
+                <span>Public Showcase · Click any architecture to inspect interactively (read-only)</span>
+              </div>
+            )}
           </div>
 
           {/* Loading State */}
@@ -240,11 +271,14 @@ function MyDesigns() {
           {/* Projects Grid View */}
           {!isLoading && !error && viewMode === 'grid' && (
             <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-4 md:gap-5">
-              {designs.map((design) => (
+              {designs.map((design) => {
+                const canManage = Boolean(session?.access_token && design.isOwner !== false);
+                return (
                 <div
                   key={design.id}
                   data-testid={`project-card-${design.id}`}
-                  className="bg-white/95 dark:bg-slate-900/90 rounded-xl border border-sky-200/80 dark:border-slate-700 border-t-2 border-t-teal-400 dark:border-t-teal-500 overflow-hidden hover:border-teal-300 dark:hover:border-teal-600 hover:shadow-lg hover:shadow-teal-900/10 transition-shadow duration-200 group"
+                  onClick={() => router.push(`/design?id=${design.id}`)}
+                  className="cursor-pointer bg-white/95 dark:bg-slate-900/90 rounded-xl border border-sky-200/80 dark:border-slate-700 border-t-2 border-t-teal-400 dark:border-t-teal-500 overflow-hidden hover:border-teal-300 dark:hover:border-teal-600 hover:shadow-lg hover:shadow-teal-900/10 transition-shadow duration-200 group"
                 >
                 {/* Thumbnail */}
                 <div className="aspect-square bg-sky-50 dark:bg-neutral-900 relative overflow-hidden">
@@ -281,29 +315,33 @@ function MyDesigns() {
                         >
                           <Eye size={18} aria-hidden="true" />
                         </button>
-                        <button 
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            router.push(`/design?id=${design.id}`);
-                          }}
-                          aria-label={`Edit ${design.name}`}
-                          className="p-1.5 bg-white/95 text-teal-700 rounded-md hover:bg-teal-100 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-400"
-                          disabled={isPending}
-                        >
-                          <Edit size={18} aria-hidden="true" />
-                        </button>
-                        <button 
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            handleDeleteDesign(design.id);
-                          }}
-                          data-testid={`project-delete-button-${design.id}`}
-                          aria-label={`Delete ${design.name}`}
-                          className="p-1.5 bg-white/95 rounded-md hover:bg-red-50 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-400"
-                          disabled={isPending}
-                        >
-                          <Trash2 size={18} className="text-red-600" aria-hidden="true" />
-                        </button>
+                        {canManage && (
+                          <>
+                            <button 
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                router.push(`/design?id=${design.id}`);
+                              }}
+                              aria-label={`Edit ${design.name}`}
+                              className="p-1.5 bg-white/95 text-teal-700 rounded-md hover:bg-teal-100 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-400"
+                              disabled={isPending}
+                            >
+                              <Edit size={18} aria-hidden="true" />
+                            </button>
+                            <button 
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleDeleteDesign(design.id);
+                              }}
+                              data-testid={`project-delete-button-${design.id}`}
+                              aria-label={`Delete ${design.name}`}
+                              className="p-1.5 bg-white/95 rounded-md hover:bg-red-50 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-400"
+                              disabled={isPending}
+                            >
+                              <Trash2 size={18} className="text-red-600" aria-hidden="true" />
+                            </button>
+                          </>
+                        )}
                       </>
                     )}
                   </div>
@@ -311,9 +349,36 @@ function MyDesigns() {
 
                 {/* Content */}
                 <div className="p-2 md:p-3">
-                  <h3 data-testid={`project-title-${design.id}`} className="text-xs md:text-sm font-semibold text-gray-900 dark:text-gray-100 mb-1 truncate">
-                    {design.name}
-                  </h3>
+                  <div className="flex items-start justify-between gap-1.5 mb-1">
+                    <h3 data-testid={`project-title-${design.id}`} className="text-xs md:text-sm font-semibold text-gray-900 dark:text-gray-100 truncate">
+                      {design.name}
+                    </h3>
+                    {canManage && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          void handleToggleVisibility(design);
+                        }}
+                        disabled={togglingVisibilityId === design.id}
+                        title={design.isPublic ? 'Public showcase — click to make private' : 'Private — click to publish read-only'}
+                        className={`shrink-0 inline-flex items-center gap-1 rounded-full px-1.5 py-0.5 text-[10px] font-semibold transition-colors ${
+                          design.isPublic
+                            ? 'bg-emerald-100 text-emerald-800 hover:bg-emerald-200 dark:bg-emerald-900/40 dark:text-emerald-300 dark:hover:bg-emerald-900/60'
+                            : 'bg-slate-100 text-slate-600 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-400 dark:hover:bg-slate-700'
+                        }`}
+                      >
+                        {togglingVisibilityId === design.id ? (
+                          <Loader2 size={10} className="animate-spin" aria-hidden="true" />
+                        ) : design.isPublic ? (
+                          <Globe size={10} aria-hidden="true" />
+                        ) : (
+                          <Lock size={10} aria-hidden="true" />
+                        )}
+                        <span>{design.isPublic ? 'Public' : 'Private'}</span>
+                      </button>
+                    )}
+                  </div>
                   
                   <div className="space-y-0.5 text-[10px] md:text-xs text-gray-500 dark:text-gray-400">
                     <div className="flex items-center gap-1">
@@ -342,18 +407,22 @@ function MyDesigns() {
                   )}
                 </div>
               </div>
-            ))}
+                );
+              })}
             </div>
           )}
 
           {/* Projects List View */}
           {!isLoading && !error && viewMode === 'list' && (
             <div className="space-y-2">
-              {designs.map((design) => (
+              {designs.map((design) => {
+                const canManage = Boolean(session?.access_token && design.isOwner !== false);
+                return (
                 <div
                   key={design.id}
                   data-testid={`project-card-${design.id}`}
-                  className="bg-white/95 dark:bg-slate-900/90 rounded-xl border border-sky-200/80 dark:border-slate-700 border-l-4 border-l-teal-400 dark:border-l-teal-500 p-4 hover:shadow-md hover:shadow-teal-900/10 transition-shadow duration-200 group"
+                  onClick={() => router.push(`/design?id=${design.id}`)}
+                  className="cursor-pointer bg-white/95 dark:bg-slate-900/90 rounded-xl border border-sky-200/80 dark:border-slate-700 border-l-4 border-l-teal-400 dark:border-l-teal-500 p-4 hover:shadow-md hover:shadow-teal-900/10 transition-shadow duration-200 group"
                 >
                   <div className="flex items-center gap-4">
                     {/* Thumbnail */}
@@ -409,6 +478,30 @@ function MyDesigns() {
                         <Loader2 className="w-6 h-6 text-gray-400 animate-spin" />
                       ) : (
                         <>
+                          {canManage && (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                void handleToggleVisibility(design);
+                              }}
+                              disabled={togglingVisibilityId === design.id}
+                              className={`mr-1 inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-semibold transition-colors ${
+                                design.isPublic
+                                  ? 'bg-emerald-100 text-emerald-800 hover:bg-emerald-200 dark:bg-emerald-900/40 dark:text-emerald-300 dark:hover:bg-emerald-900/60'
+                                  : 'bg-slate-100 text-slate-600 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-400 dark:hover:bg-slate-700'
+                              }`}
+                            >
+                              {togglingVisibilityId === design.id ? (
+                                <Loader2 size={12} className="animate-spin" aria-hidden="true" />
+                              ) : design.isPublic ? (
+                                <Globe size={12} aria-hidden="true" />
+                              ) : (
+                                <Lock size={12} aria-hidden="true" />
+                              )}
+                              <span>{design.isPublic ? 'Public' : 'Private'}</span>
+                            </button>
+                          )}
                           <button 
                             onClick={(e) => {
                               e.stopPropagation();
@@ -421,35 +514,40 @@ function MyDesigns() {
                           >
                             <Eye size={16} aria-hidden="true" />
                           </button>
-                          <button 
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              router.push(`/design?id=${design.id}`);
-                            }}
-                            aria-label={`Edit ${design.name}`}
-                            className="p-2 text-teal-700 dark:text-teal-300 hover:bg-teal-50 dark:hover:bg-teal-900/40 rounded-lg transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-500"
-                            disabled={isPending}
-                          >
-                            <Edit size={16} aria-hidden="true" />
-                          </button>
-                          <button 
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              handleDeleteDesign(design.id);
-                            }}
-                            data-testid={`project-delete-button-${design.id}`}
-                            aria-label={`Delete ${design.name}`}
-                            className="p-2 hover:bg-red-50 dark:hover:bg-red-950/50 rounded-lg transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-500"
-                            disabled={isPending}
-                          >
-                            <Trash2 size={16} className="text-red-600 dark:text-red-400" aria-hidden="true" />
-                          </button>
+                          {canManage && (
+                            <>
+                              <button 
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  router.push(`/design?id=${design.id}`);
+                                }}
+                                aria-label={`Edit ${design.name}`}
+                                className="p-2 text-teal-700 dark:text-teal-300 hover:bg-teal-50 dark:hover:bg-teal-900/40 rounded-lg transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-500"
+                                disabled={isPending}
+                              >
+                                <Edit size={16} aria-hidden="true" />
+                              </button>
+                              <button 
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  handleDeleteDesign(design.id);
+                                }}
+                                data-testid={`project-delete-button-${design.id}`}
+                                aria-label={`Delete ${design.name}`}
+                                className="p-2 hover:bg-red-50 dark:hover:bg-red-950/50 rounded-lg transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-500"
+                                disabled={isPending}
+                              >
+                                <Trash2 size={16} className="text-red-600 dark:text-red-400" aria-hidden="true" />
+                              </button>
+                            </>
+                          )}
                         </>
                       )}
                     </div>
                   </div>
                 </div>
-              ))}
+                );
+              })}
             </div>
           )}
 
