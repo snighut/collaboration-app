@@ -10,9 +10,6 @@ import {
   Layout,
   Moon,
   Sun,
-  Github,
-  Linkedin,
-  Mail,
   TrendingUp,
   ArrowUpRight,
   ChevronDown,
@@ -151,7 +148,7 @@ const App: React.FC = () => {
       <main className="flex-1">
         <div className="max-w-7xl mx-auto px-6 lg:px-8">
           {/* Hero */}
-          <section className="pt-14 pb-12 sm:pt-20 sm:pb-16 border-b border-neutral-200/80 dark:border-neutral-800/80">
+          <section className="py-6 border-b border-neutral-200/80 dark:border-neutral-800/80">
             <div className="inline-flex items-center gap-2 rounded-full border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-900 px-3 py-1 text-xs font-medium text-neutral-600 dark:text-neutral-300 mb-6">
               <img
                 src="/microsoft-logo.svg"
@@ -170,58 +167,13 @@ const App: React.FC = () => {
             <p className="mt-5 text-base sm:text-lg leading-relaxed text-neutral-600 dark:text-neutral-400 max-w-3xl">
               9+ years building high-availability systems for millions of users. Currently focused on AI evals, automated testing pipelines with Playwright &amp; MCP, and practical trade-offs between deterministic engineering and SLMs/LLMs.
             </p>
-
-            <div className="mt-8 flex flex-wrap items-center gap-3">
-              <Link
-                href="/design?id=new"
-                className="inline-flex items-center gap-2 rounded-xl bg-neutral-900 dark:bg-white px-5 py-2.5 text-sm font-semibold text-white dark:text-neutral-950 hover:bg-neutral-800 dark:hover:bg-neutral-200 transition-colors shadow-sm"
-              >
-                <Sparkles size={16} aria-hidden="true" />
-                Launch System Design Canvas
-              </Link>
-              <Link
-                href="/mydesigns"
-                className="inline-flex items-center gap-2 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-900 px-5 py-2.5 text-sm font-semibold text-neutral-800 dark:text-neutral-200 hover:bg-neutral-100 dark:hover:bg-neutral-800 transition-colors"
-              >
-                <Layout size={16} aria-hidden="true" />
-                View My Designs
-              </Link>
-
-              <div className="flex items-center gap-1 sm:ml-2">
-                <a
-                  href="https://github.com/snighut"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  aria-label="GitHub"
-                  className="flex h-10 w-10 items-center justify-center rounded-xl text-neutral-500 dark:text-neutral-400 hover:bg-neutral-200/60 dark:hover:bg-neutral-800 hover:text-neutral-900 dark:hover:text-neutral-100 transition-colors"
-                >
-                  <Github size={18} />
-                </a>
-                <a
-                  href="https://linkedin.com/in/swapnilnighut"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  aria-label="LinkedIn"
-                  className="flex h-10 w-10 items-center justify-center rounded-xl text-neutral-500 dark:text-neutral-400 hover:bg-neutral-200/60 dark:hover:bg-neutral-800 hover:text-neutral-900 dark:hover:text-neutral-100 transition-colors"
-                >
-                  <Linkedin size={18} />
-                </a>
-                <a
-                  href="mailto:sbnighut@gmail.com"
-                  aria-label="Email"
-                  className="flex h-10 w-10 items-center justify-center rounded-xl text-neutral-500 dark:text-neutral-400 hover:bg-neutral-200/60 dark:hover:bg-neutral-800 hover:text-neutral-900 dark:hover:text-neutral-100 transition-colors"
-                >
-                  <Mail size={18} />
-                </a>
-              </div>
-            </div>
           </section>
 
           {/* Featured Projects */}
           <section
             id="creative-hub-trigger"
             aria-labelledby="featured-projects-heading"
-            className="py-12 sm:py-16 border-b border-neutral-200/80 dark:border-neutral-800/80 scroll-mt-20"
+            className="py-6 border-b border-neutral-200/80 dark:border-neutral-800/80 scroll-mt-20"
           >
             <div className="flex items-end justify-between gap-4 mb-8">
               <div>
@@ -326,7 +278,7 @@ const App: React.FC = () => {
           </section>
 
           {/* Experience & Timeline */}
-          <section id="achievements" className="py-12 sm:py-16 scroll-mt-20">
+          <section id="achievements" className="py-6 scroll-mt-20">
             <div className="mb-10">
               <p className="text-xs font-semibold uppercase tracking-widest text-neutral-400 dark:text-neutral-500 mb-1.5">
                 Career History
