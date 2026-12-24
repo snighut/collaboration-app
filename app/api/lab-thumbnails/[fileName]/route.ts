@@ -20,11 +20,14 @@ export async function GET(
       headers: { 'Cache-Control': 'private, no-store', Vary: 'Authorization' },
     });
   }
+  const upstreamCacheControl = response.headers.get('cache-control');
+  const isPublicCacheable =
+    typeof upstreamCacheControl === 'string' && upstreamCacheControl.startsWith('public,');
   return new Response(response.body, {
     headers: {
       'Content-Type': 'image/jpeg',
-      'Cache-Control': 'private, no-store',
-      'Vary': 'Authorization',
+      'Cache-Control': isPublicCacheable ? upstreamCacheControl : 'private, no-store',
+      ...(isPublicCacheable ? {} : { Vary: 'Authorization' }),
       'X-Content-Type-Options': 'nosniff',
     },
   });

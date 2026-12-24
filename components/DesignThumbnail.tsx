@@ -134,6 +134,7 @@ export function DesignThumbnail({
   alt,
   className,
   accessToken,
+  isPublic,
   items,
   connections,
   designGroups,
@@ -142,17 +143,19 @@ export function DesignThumbnail({
   alt: string;
   className: string;
   accessToken?: string;
+  isPublic?: boolean;
   items?: DesignItem[];
   connections?: Connection[];
   designGroups?: DesignGroup[];
 }) {
   const [privateUrl, setPrivateUrl] = useState<string>();
   const [failed, setFailed] = useState(false);
-  const isPrivate = typeof src === 'string' && src.startsWith('/api/lab-thumbnails/');
+  const needsAuthFetch =
+    typeof src === 'string' && src.startsWith('/api/lab-thumbnails/') && !isPublic;
 
   useEffect(() => {
     setFailed(false);
-    if (!isPrivate || !src) return;
+    if (!needsAuthFetch || !src) return;
     const controller = new AbortController();
     let objectUrl: string | undefined;
     fetch(src, {
@@ -173,9 +176,9 @@ export function DesignThumbnail({
       if (objectUrl) URL.revokeObjectURL(objectUrl);
       setPrivateUrl(undefined);
     };
-  }, [src, accessToken, isPrivate]);
+  }, [src, accessToken, needsAuthFetch]);
 
-  const imageUrl = !failed && src ? (isPrivate ? privateUrl : src) : undefined;
+  const imageUrl = !failed && src ? (needsAuthFetch ? privateUrl : src) : undefined;
   if (imageUrl) {
     return (
       <img
