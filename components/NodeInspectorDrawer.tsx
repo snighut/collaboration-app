@@ -494,7 +494,7 @@ const NodeInspectorDrawer: React.FC<NodeInspectorDrawerProps> = ({
             {/* Runtime Knobs */}
             <section className="rounded-xl border border-gray-200 dark:border-neutral-800 bg-gray-50/80 dark:bg-neutral-800/40 p-3 space-y-2">
               <div className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-gray-500 dark:text-gray-400">
-                <Cpu size={12} /> {readOnly ? 'Runtime Spec (read-only)' : 'Runtime Spec (persisted on save)'}
+                <Cpu size={12} /> {readOnly ? 'Runtime Spec' : 'Runtime Spec (persisted on save)'}
               </div>
               <fieldset disabled={readOnly} className="grid grid-cols-3 gap-2 disabled:opacity-75">
                 <label className="block">

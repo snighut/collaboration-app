@@ -104,16 +104,7 @@ function DesignPageContent() {
             </div>
           </div>
           {/* Desktop actions */}
-          <div className="hidden sm:flex items-center gap-3">
-            {designId && designId !== 'new' && !canEditDesign && (
-              <span
-                data-testid="canvas-readonly-badge"
-                className="inline-flex items-center gap-1.5 rounded-lg border border-teal-500/30 bg-teal-50 dark:bg-teal-950/60 px-3 py-1.5 text-xs font-semibold text-teal-700 dark:text-teal-300"
-                title="Explore, inspect nodes, and run simulations. Only the owner can save changes."
-              >
-                Read-only Showcase
-              </span>
-            )}
+          <div className="hidden sm:flex items-center gap-2">
             <ProfileSignInMenu />
           </div>
           {/* Mobile actions: only menu button */}
