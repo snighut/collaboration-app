@@ -1,4 +1,3 @@
-
 import React from 'react';
 import { YEARS } from '../constants';
 
@@ -9,34 +8,46 @@ interface TimelineProps {
 
 const Timeline: React.FC<TimelineProps> = ({ activeYear, onYearChange }) => {
   return (
-    <div className="p-6">
-      <h2 className="text-xs font-bold text-gray-400 dark:text-gray-500 uppercase tracking-widest mb-4">Journey through time</h2>
-      <div className="space-y-2">
-        {YEARS.map((year) => (
-          <label 
-            key={year}
-            className={`flex items-center group cursor-pointer p-2 rounded-lg transition-all ${activeYear === year ? 'bg-blue-50 dark:bg-blue-900/30' : 'hover:bg-gray-100 dark:hover:bg-slate-700'}`}
-          >
-            <div className="relative flex items-center justify-center">
-              <input 
-                type="radio" 
-                name="timeline" 
-                className="sr-only"
-                checked={activeYear === year}
-                onChange={() => onYearChange(year)}
-              />
-              <div className={`w-4 h-4 rounded-full border-2 transition-all ${activeYear === year ? 'border-blue-600 dark:border-blue-400 bg-blue-600 dark:bg-blue-400 scale-125' : 'border-gray-300 dark:border-gray-600 group-hover:border-gray-400 dark:group-hover:border-gray-500'}`} />
-              {activeYear === year && (
-                <div className="absolute w-8 h-8 rounded-full bg-blue-100 dark:bg-blue-900 -z-10 animate-ping opacity-25" />
-              )}
-            </div>
-            <span className={`ml-4 font-mono font-bold text-lg transition-all ${activeYear === year ? 'text-blue-700 dark:text-blue-400 scale-110' : 'text-gray-400 dark:text-gray-500 group-hover:text-gray-600 dark:group-hover:text-gray-400'}`}>
-              {year}
-            </span>
-          </label>
-        ))}
+    <nav aria-label="Career timeline years" className="relative">
+      <p className="text-[11px] font-semibold uppercase tracking-widest text-neutral-400 dark:text-neutral-500 mb-4">
+        Timeline
+      </p>
+      <div className="relative pl-4">
+        <div
+          className="absolute left-[5px] top-2 bottom-2 w-px bg-neutral-200 dark:bg-neutral-800"
+          aria-hidden="true"
+        />
+        <div className="space-y-1">
+          {YEARS.map((year) => {
+            const isActive = activeYear === year;
+            return (
+              <button
+                key={year}
+                type="button"
+                onClick={() => onYearChange(year)}
+                className={`group relative flex w-full items-center py-1.5 pl-3 pr-2 text-left rounded-md transition-colors ${
+                  isActive
+                    ? 'text-neutral-900 dark:text-neutral-100 bg-neutral-100 dark:bg-neutral-800/80'
+                    : 'text-neutral-500 dark:text-neutral-500 hover:text-neutral-800 dark:hover:text-neutral-300'
+                }`}
+              >
+                <span
+                  className={`absolute -left-[15px] h-2.5 w-2.5 rounded-full border-2 transition-colors ${
+                    isActive
+                      ? 'border-blue-600 dark:border-blue-400 bg-blue-600 dark:bg-blue-400'
+                      : 'border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-950 group-hover:border-neutral-400 dark:group-hover:border-neutral-500'
+                  }`}
+                  aria-hidden="true"
+                />
+                <span className={`font-mono text-xs ${isActive ? 'font-semibold' : 'font-medium'}`}>
+                  {year}
+                </span>
+              </button>
+            );
+          })}
+        </div>
       </div>
-    </div>
+    </nav>
   );
 };
 
