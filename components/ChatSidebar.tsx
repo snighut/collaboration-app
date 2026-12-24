@@ -1,7 +1,7 @@
 'use client'
 
 import React, { useState, useRef, useEffect } from 'react';
-import { Send, Loader2, Bot, X, Sparkles, ExternalLink, Plus, FileImage, FileText } from 'lucide-react';
+import { Send, Loader2, Bot, X, Sparkles, ExternalLink, Plus, FileImage, FileText, SlidersHorizontal } from 'lucide-react';
 import { askMistral } from '../app/actions/chat';
 import { useRouter } from 'next/navigation';
 import { useAuth } from './AuthProvider';
@@ -31,6 +31,10 @@ const PHASE_LABELS: Record<DesignGenerationProgress['phase'], string> = {
   validating: 'Checking requirements', refining: 'Refining saved draft', saving: 'Saving draft',
 };
 
+const SCALE_PRESETS = ['Startup (1k RPS)', 'Growth (50k RPS)', 'Hyperscale (1M+ RPS)'] as const;
+const CLOUD_PRESETS = ['Kubernetes', 'AWS', 'GCP', 'Azure', 'Homelab'] as const;
+const PRIORITY_PRESETS = ['Low Cost', 'Low Latency', 'Strict Compliance', 'Multi-Region HA'] as const;
+
 const ChatSidebar: React.FC<{ sourceDesignId?: string; sourceDesignName?: string }> = ({
   sourceDesignId,
   sourceDesignName,
@@ -52,9 +56,15 @@ const ChatSidebar: React.FC<{ sourceDesignId?: string; sourceDesignName?: string
   const [useQwen, setUseQwen] = useState(true);
   const [includeDesignContext, setIncludeDesignContext] = useState(true);
   const [selectedNodeName, setSelectedNodeName] = useState<string | null>(null);
+  const [showConstraints, setShowConstraints] = useState(false);
+  const [scaleConstraint, setScaleConstraint] = useState<string | null>(null);
+  const [cloudConstraint, setCloudConstraint] = useState<string | null>(null);
+  const [priorityConstraints, setPriorityConstraints] = useState<string[]>([]);
   const [refinementSourceId, setRefinementSourceId] = useState<string | null>(null);
   const hasLoadedDesign = isDesignId(sourceDesignId);
   const refineAsNewDraft = hasLoadedDesign && refinementSourceId === sourceDesignId;
+  const activeConstraintCount =
+    (scaleConstraint ? 1 : 0) + (cloudConstraint ? 1 : 0) + priorityConstraints.length;
   const [generationProgress, setGenerationProgress] = useState<DesignGenerationProgress | null>(null);
   const [generationNotice, setGenerationNotice] = useState('');
   const [lastSavedDraft, setLastSavedDraft] = useState<SavedDesignDraft | null>(null);
@@ -341,8 +351,18 @@ const ChatSidebar: React.FC<{ sourceDesignId?: string; sourceDesignName?: string
         // Proceed with existing token if refresh fails transiently.
       }
     }
-    const query = inputValue.trim();
-    if (query.length > 2000) {
+    const baseQuery = inputValue.trim();
+    const constraintParts: string[] = [];
+    if (scaleConstraint) constraintParts.push(`Scale: ${scaleConstraint}`);
+    if (cloudConstraint) constraintParts.push(`Cloud/Runtime: ${cloudConstraint}`);
+    if (priorityConstraints.length) constraintParts.push(`Priorities: ${priorityConstraints.join(', ')}`);
+    if (refineAsNewDraft && selectedNodeName) {
+      constraintParts.push(`Focus patch primarily on "${selectedNodeName}" and its immediate neighbors while preserving unaffected components`);
+    }
+    const query = constraintParts.length
+      ? `${baseQuery}\n[Constraints: ${constraintParts.join(' | ')}]`.slice(0, 2000)
+      : baseQuery;
+    if (baseQuery.length > 2000) {
       setGenerationNotice('Design requests must be at most 2,000 characters. Shorten this request or discuss requirements in Chat first.');
       return;
     }
@@ -737,9 +757,97 @@ const ChatSidebar: React.FC<{ sourceDesignId?: string; sourceDesignName?: string
                 <label className="flex items-start gap-2 text-xs text-gray-700 dark:text-gray-300">
                   <input type="checkbox" checked={refineAsNewDraft} disabled={isBusy}
                     onChange={event => setRefinementSourceId(event.target.checked ? sourceDesignId! : null)} className="mt-0.5 accent-teal-700 focus-visible:ring-2 focus-visible:ring-teal-500" />
-                  <span>Refine as new draft — copy the current saved design; keep the original unchanged. Unsaved canvas edits are not included. Uncheck to create an unrelated new draft.</span>
+                  <span>
+                    Refine as new draft — copy the current saved design; keep the original unchanged.
+                    {selectedNodeName ? ` (Focused on ${selectedNodeName})` : ''}
+                  </span>
                 </label>
               )}
+              {/* Optional Pre-Generation Constraint Chips */}
+              <div className="space-y-1.5">
+                <button
+                  type="button"
+                  onClick={() => setShowConstraints((v) => !v)}
+                  disabled={isBusy || Boolean(attachment)}
+                  className="inline-flex items-center gap-1.5 text-[11px] font-medium text-sky-700 dark:text-sky-300 hover:text-sky-900 dark:hover:text-sky-200 disabled:opacity-50"
+                >
+                  <SlidersHorizontal size={12} aria-hidden="true" />
+                  <span>
+                    Generation constraints{activeConstraintCount > 0 ? ` (${activeConstraintCount} active)` : ''}
+                  </span>
+                </button>
+                {showConstraints && (
+                  <div
+                    data-testid="generation-constraints-panel"
+                    className="rounded-xl border border-gray-200 dark:border-neutral-700 bg-gray-50 dark:bg-neutral-900/70 p-2.5 space-y-2 text-[11px]"
+                  >
+                    <div>
+                      <div className="text-[10px] font-bold uppercase tracking-wider text-gray-500 dark:text-gray-400 mb-1">Scale</div>
+                      <div className="flex flex-wrap gap-1">
+                        {SCALE_PRESETS.map((opt) => (
+                          <button
+                            key={opt}
+                            type="button"
+                            onClick={() => setScaleConstraint((prev) => (prev === opt ? null : opt))}
+                            className={`px-2 py-0.5 rounded-md border transition-colors ${
+                              scaleConstraint === opt
+                                ? 'bg-sky-600 text-white border-sky-600'
+                                : 'border-gray-300 dark:border-neutral-700 text-gray-700 dark:text-gray-300 hover:bg-gray-200/60 dark:hover:bg-neutral-800'
+                            }`}
+                          >
+                            {opt}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                    <div>
+                      <div className="text-[10px] font-bold uppercase tracking-wider text-gray-500 dark:text-gray-400 mb-1">Cloud / Runtime</div>
+                      <div className="flex flex-wrap gap-1">
+                        {CLOUD_PRESETS.map((opt) => (
+                          <button
+                            key={opt}
+                            type="button"
+                            onClick={() => setCloudConstraint((prev) => (prev === opt ? null : opt))}
+                            className={`px-2 py-0.5 rounded-md border transition-colors ${
+                              cloudConstraint === opt
+                                ? 'bg-teal-600 text-white border-teal-600'
+                                : 'border-gray-300 dark:border-neutral-700 text-gray-700 dark:text-gray-300 hover:bg-gray-200/60 dark:hover:bg-neutral-800'
+                            }`}
+                          >
+                            {opt}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                    <div>
+                      <div className="text-[10px] font-bold uppercase tracking-wider text-gray-500 dark:text-gray-400 mb-1">Priorities</div>
+                      <div className="flex flex-wrap gap-1">
+                        {PRIORITY_PRESETS.map((opt) => {
+                          const selected = priorityConstraints.includes(opt);
+                          return (
+                            <button
+                              key={opt}
+                              type="button"
+                              onClick={() =>
+                                setPriorityConstraints((prev) =>
+                                  selected ? prev.filter((p) => p !== opt) : [...prev, opt],
+                                )
+                              }
+                              className={`px-2 py-0.5 rounded-md border transition-colors ${
+                                selected
+                                  ? 'bg-purple-600 text-white border-purple-600'
+                                  : 'border-gray-300 dark:border-neutral-700 text-gray-700 dark:text-gray-300 hover:bg-gray-200/60 dark:hover:bg-neutral-800'
+                              }`}
+                            >
+                              {opt}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </div>
               {!session?.access_token && (
                 <p className="text-xs text-amber-700 dark:text-amber-300">
                   <a href="/login" className="underline">Sign in</a> to generate saved drafts. Chat remains available.

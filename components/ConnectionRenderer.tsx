@@ -15,6 +15,11 @@ interface ConnectionRendererProps {
   } | null;
   activeConnectionIndex?: number | null;
   onConnectionClick?: (index: number) => void;
+  highlightedIndices?: Set<number> | null;
+  stepMap?: Record<number, number> | null;
+  brokenIndices?: Set<number> | null;
+  mitigatedIndices?: Set<number> | null;
+  forceLinePattern?: 'orthogonal' | 'curved' | null;
 }
 
 /**
@@ -530,7 +535,19 @@ const getOrthogonalPath = (
 /**
  * Main ConnectionRenderer component - renders styled connections between canvas objects
  */
-const ConnectionRenderer: React.FC<ConnectionRendererProps> = ({ connections, objects, designGroups = [], groupDragState, activeConnectionIndex, onConnectionClick }) => {
+const ConnectionRenderer: React.FC<ConnectionRendererProps> = ({
+  connections,
+  objects,
+  designGroups = [],
+  groupDragState,
+  activeConnectionIndex = null,
+  onConnectionClick,
+  highlightedIndices = null,
+  stepMap = null,
+  brokenIndices = null,
+  mitigatedIndices = null,
+  forceLinePattern = null,
+}) => {
   
   const renderConnectionComponent = (conn: Connection, index: number) => {
     // All the logic from the original .map() callback
@@ -595,7 +612,7 @@ const ConnectionRenderer: React.FC<ConnectionRendererProps> = ({ connections, ob
         // --- END: Calculate label offset ---
 
         // Default to orthogonal (90-degree corners) for professional appearance
-        const effectiveLinePattern = linePattern || 'orthogonal';
+        const effectiveLinePattern = forceLinePattern || linePattern || 'orthogonal';
 
         // Calculate path data based on line pattern (used for highlight and hit area)
         const getPathData = (): string => {
@@ -974,10 +991,19 @@ const ConnectionRenderer: React.FC<ConnectionRendererProps> = ({ connections, ob
         };
 
         const isActive = activeConnectionIndex === index;
+        const isFlowFiltered = highlightedIndices !== null;
+        const isFlowHighlighted = isFlowFiltered ? highlightedIndices.has(index) : false;
+        const isBroken = brokenIndices ? brokenIndices.has(index) : false;
+        const isMitigated = mitigatedIndices ? mitigatedIndices.has(index) : false;
+        const stepNum = stepMap ? stepMap[index] : undefined;
         let isDimmed = false;
 
-        // Dim connections only if they are siblings of the active connection
-        if (activeConnectionIndex !== null && !isActive) {
+        if (isFlowFiltered && !isFlowHighlighted && !isActive) {
+          isDimmed = true;
+        } else if ((brokenIndices || mitigatedIndices) && !isBroken && !isMitigated && !isActive) {
+          isDimmed = true;
+        } else if (activeConnectionIndex !== null && !isActive) {
+          // Dim connections only if they are siblings of the active connection
           const activeConn = connections[activeConnectionIndex];
           if (activeConn) {
             const activeFromName = typeof activeConn.from === 'string' ? activeConn.from : activeConn.from.name;
@@ -996,15 +1022,24 @@ const ConnectionRenderer: React.FC<ConnectionRendererProps> = ({ connections, ob
             key={`connection-wrapper-${index}`}
             onClick={() => onConnectionClick?.(index)}
             onTap={() => onConnectionClick?.(index)}
-            opacity={isDimmed ? 0.3 : 1}
+            opacity={isDimmed ? (isFlowFiltered ? 0.12 : 0.25) : 1}
           >
-            {/* Selection highlight - thicker path behind the connection following actual shape */}
-            {isActive && (
+            {/* Flow walkthrough / Outage simulation highlight path */}
+            {(isActive || isFlowHighlighted || isBroken || isMitigated) && (
               <Path
                 data={pathData}
-                stroke="#3B82F6"
-                strokeWidth={(borderThickness || 2) + 6}
-                opacity={0.4}
+                stroke={
+                  isBroken
+                    ? '#EF4444'
+                    : isMitigated
+                      ? '#F59E0B'
+                      : isFlowHighlighted
+                        ? '#14B8A6'
+                        : '#3B82F6'
+                }
+                strokeWidth={(borderThickness || 2) + (isBroken || isFlowHighlighted ? 5 : 6)}
+                dash={isBroken || isMitigated ? [8, 5] : undefined}
+                opacity={isBroken ? 0.85 : isFlowHighlighted ? 0.55 : 0.4}
                 lineCap="round"
                 lineJoin="round"
               />
@@ -1083,15 +1118,31 @@ const ConnectionRenderer: React.FC<ConnectionRendererProps> = ({ connections, ob
                     cornerRadius={4}
                   />
                   <Text
-                    text={displayLabel}
+                    text={stepNum ? `${stepNum}. ${displayLabel}` : displayLabel}
                     fontSize={10}
                     fontFamily="Inter, system-ui, sans-serif"
                     padding={4}
-                    fill={isActive ? '#ffffff' : '#e2e8f0'}
+                    fill={isActive || isFlowHighlighted ? '#ffffff' : '#e2e8f0'}
                   />
                 </Label>
               );
             })()}
+            {/* Numbered step circle when edge has no label during flow walkthrough */}
+            {!conn.name && stepNum && (
+              <Group x={midpoint.x} y={midpoint.y} listening={false}>
+                <Circle x={0} y={0} radius={11} fill="#0D9488" stroke="#FFFFFF" strokeWidth={1.5} />
+                <Text
+                  x={-11}
+                  y={-5}
+                  width={22}
+                  text={String(stepNum)}
+                  fontSize={10}
+                  fontStyle="bold"
+                  fill="#FFFFFF"
+                  align="center"
+                />
+              </Group>
+            )}
           </Group>
         );
   };

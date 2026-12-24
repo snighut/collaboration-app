@@ -19,6 +19,9 @@ interface DraggableObjectProps {
   groupDragOffset?: { x: number; y: number } | null;
   stageScale?: number;
   onOpenInspector?: () => void;
+  dimmed?: boolean;
+  lintSeverity?: 'error' | 'warning' | 'info';
+  outageStatus?: 'killed' | 'impacted' | 'degraded' | 'healthy';
 }
 
 // Component to handle image loading
@@ -52,7 +55,7 @@ const ImageShape: React.FC<{ obj: CanvasObject; active: boolean; isGrayedOut: bo
 };
 
 const DraggableObject: React.FC<DraggableObjectProps> = ({
-  obj, active, isGrayedOut, onSelect, onUpdate, onStartTextEdit, onAnchorDragStart, resetInteraction, onDragStartObject, onDragEndObject, groupDragOffset, stageScale = 1, onOpenInspector
+  obj, active, isGrayedOut, onSelect, onUpdate, onStartTextEdit, onAnchorDragStart, resetInteraction, onDragStartObject, onDragEndObject, groupDragOffset, stageScale = 1, onOpenInspector, dimmed = false, lintSeverity, outageStatus
 }) => {
   // Cancel hold timer and set drag state on any drag move
   const handleDragMove = () => {
@@ -589,6 +592,7 @@ const DraggableObject: React.FC<DraggableObjectProps> = ({
       ref={groupRef}
       x={obj.x + (groupDragOffset?.x || 0)}
       y={obj.y + (groupDragOffset?.y || 0)}
+      opacity={dimmed && !active ? 0.16 : 1}
       draggable={draggable}
       onDragStart={(e) => {
         handleDragStart();
@@ -607,6 +611,80 @@ const DraggableObject: React.FC<DraggableObjectProps> = ({
       onDblTap={handleTextDblClick}
     >
       {renderShape()}
+
+      {/* Outage blast-radius highlight halo & badge */}
+      {outageStatus && outageStatus !== 'healthy' && architecturalTypes.includes(obj.type) && (() => {
+        const isKilled = outageStatus === 'killed';
+        const isImpacted = outageStatus === 'impacted';
+        const strokeColor = isKilled ? '#EF4444' : isImpacted ? '#F97316' : '#F59E0B';
+        const badgeText = isKilled ? 'OUTAGE' : isImpacted ? 'IMPACTED' : 'DEGRADED';
+        const s = Math.min(2.2, Math.max(1, 1 / Math.max(stageScale, 0.28)));
+        const pillW = 64 * s;
+        const pillH = 16 * s;
+        return (
+          <Group listening={false}>
+            <Rect
+              x={-5}
+              y={-5}
+              width={(resizingDimensions?.width ?? obj.width) + 10}
+              height={(resizingDimensions?.height ?? obj.height) + 10}
+              stroke={strokeColor}
+              strokeWidth={3}
+              dash={isKilled ? [6, 4] : undefined}
+              cornerRadius={12}
+              shadowBlur={12}
+              shadowColor={strokeColor}
+              shadowOpacity={0.65}
+            />
+            <Rect
+              x={((resizingDimensions?.width ?? obj.width) - pillW) / 2}
+              y={-pillH - 6}
+              width={pillW}
+              height={pillH}
+              fill={strokeColor}
+              cornerRadius={4 * s}
+            />
+            <KonvaText
+              x={((resizingDimensions?.width ?? obj.width) - pillW) / 2}
+              y={-pillH - 4}
+              width={pillW}
+              text={badgeText}
+              fontSize={9 * s}
+              fontStyle="bold"
+              fill="#FFFFFF"
+              align="center"
+            />
+          </Group>
+        );
+      })()}
+
+      {/* Subtle Well-Architected linter warning dot at top-left */}
+      {(lintSeverity === 'error' || lintSeverity === 'warning') && !outageStatus && architecturalTypes.includes(obj.type) && (() => {
+        const dotScale = Math.min(2.0, Math.max(1, 1 / Math.max(stageScale, 0.3)));
+        const r = 6 * dotScale;
+        return (
+          <Group x={4} y={4} listening={false}>
+            <KonvaCircle
+              x={0}
+              y={0}
+              radius={r}
+              fill={lintSeverity === 'error' ? '#EF4444' : '#F59E0B'}
+              stroke="#0F172A"
+              strokeWidth={1.5 * Math.min(1.4, dotScale)}
+            />
+            <KonvaText
+              x={-r}
+              y={-r * 0.65}
+              width={r * 2}
+              text="!"
+              fontSize={8 * dotScale}
+              fontStyle="bold"
+              fill="#FFFFFF"
+              align="center"
+            />
+          </Group>
+        );
+      })()}
 
       {/* Top-right Info ("i") badge on selected architectural nodes */}
       {active && architecturalTypes.includes(obj.type) && onOpenInspector && (() => {

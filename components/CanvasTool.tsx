@@ -1,8 +1,8 @@
-import React, { useState, useRef, useCallback, useReducer } from 'react';
-import { Stage, Layer, Line } from 'react-konva';
+import React, { useState, useRef, useCallback, useReducer, useMemo } from 'react';
+import { Stage, Layer, Line, Rect, Text as KonvaText, Group as KonvaGroup, Arrow as KonvaArrow } from 'react-konva';
 import { AssetType, CanvasObject, Connection } from '../types';
 import { COLORS, SVG_ASSETS, ARCHITECTURE_COMPONENTS } from '../constants';
-import { Star, Palette, Trash2, Layers, Network, Server, Database, Cloud, Cpu, HardDrive, Globe, Smartphone, Monitor, Shield, Activity, Plus, ChevronDown, ChevronUp, ZoomIn, ZoomOut, RotateCcw } from 'lucide-react';
+import { Star, Palette, Trash2, Layers, Network, Server, Database, Cloud, Cpu, HardDrive, Globe, Smartphone, Monitor, Shield, Activity, Plus, ChevronDown, ChevronUp, ZoomIn, ZoomOut, RotateCcw, GitBranch, ShieldCheck, Scale, DollarSign, FileCode2, ZapOff, X, Boxes, Workflow, Pencil } from 'lucide-react';
 import { useAuth } from './AuthProvider';
 import AuthProviders from './AuthProviders';
 import { toast } from 'sonner';
@@ -11,9 +11,29 @@ import DraggableObject from './DraggableObject';
 import ConnectionRenderer from './ConnectionRenderer';
 import DesignGroupRenderer from './DesignGroupRenderer';
 import NodeInspectorDrawer from './NodeInspectorDrawer';
+import ArchitectureReviewDrawer, { type ReviewDrawerTab } from './ArchitectureReviewDrawer';
+import FlowEditorDrawer from './FlowEditorDrawer';
 import type { NodeRuntimeSpec } from '../lib/nodeInspector';
+import {
+  DEFAULT_PRICING_CATALOG,
+  extractCanvasFlows,
+  lintArchitecture,
+  estimateArchitectureCost,
+  simulateNodeOutage,
+  extractArchitectureADRs,
+  getConnectionEndpoints,
+  upsertCanvasFlow,
+  deleteCanvasFlow,
+  upsertCustomADR,
+  deleteADR,
+  resolvePricingProfile,
+  isArchNode,
+  type ManualFlowDraft,
+  type PricingCatalog,
+  type PricingProfileId,
+} from '../lib/architectureAnalysis';
 import { Save } from 'lucide-react';
-import { saveDesign, getDesign } from '../app/actions/designs';
+import { saveDesign, getDesign, getPricingCatalog } from '../app/actions/designs';
 import { uploadThumbnail } from '../app/actions/uploadThumbnail';
 import { generateThumbnailFromStage } from '../lib/thumbnailGenerator';
 
@@ -66,6 +86,130 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, refres
   const [activeName, setActiveName] = useState<string | null>(null);
   const [inspectedNodeName, setInspectedNodeName] = useState<string | null>(null);
   const [activeGroupId, setActiveGroupId] = useState<string | null>(null);
+  const [activeFlowId, setActiveFlowId] = useState<string | null>(null);
+  const [c4View, setC4View] = useState<'components' | 'groups'>('components');
+  const [forceLinePattern, setForceLinePattern] = useState<'orthogonal' | 'curved' | null>(null);
+  const [killedNodeName, setKilledNodeName] = useState<string | null>(null);
+  const [reviewDrawerTab, setReviewDrawerTab] = useState<ReviewDrawerTab | null>(null);
+  const [flowDraft, setFlowDraft] = useState<ManualFlowDraft | null>(null);
+  const [editingFlowName, setEditingFlowName] = useState<string | null>(null);
+  const [pricingCatalog, setPricingCatalog] = useState<PricingCatalog>(DEFAULT_PRICING_CATALOG);
+
+  useEffect(() => {
+    let active = true;
+    getPricingCatalog()
+      .then((res) => {
+        if (active && res.success && res.data) {
+          setPricingCatalog(res.data);
+        }
+      })
+      .catch(() => {
+        // Retain fallback pricing catalog when backend is unreachable.
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const anyRightDrawerOpen = Boolean(reviewDrawerTab || inspectedNodeName || flowDraft);
+
+  const flows = useMemo(
+    () => extractCanvasFlows(canvasState.objects, canvasState.connections),
+    [canvasState.objects, canvasState.connections],
+  );
+  const activeFlow = useMemo(
+    () => (activeFlowId ? flows.find((f) => f.id === activeFlowId) ?? null : null),
+    [flows, activeFlowId],
+  );
+  const draftPreview = useMemo(() => {
+    if (!flowDraft || flowDraft.nodeNames.length === 0) return null;
+    const nodeSet = new Set(flowDraft.nodeNames);
+    const edgeSet = new Set<number>();
+    const stepMap: Record<number, number> = {};
+    let step = 0;
+    // Highlight edges matching consecutive draft hops first
+    for (let i = 0; i < flowDraft.nodeNames.length - 1; i++) {
+      const a = flowDraft.nodeNames[i];
+      const b = flowDraft.nodeNames[i + 1];
+      canvasState.connections.forEach((conn, idx) => {
+        const { from, to } = getConnectionEndpoints(conn);
+        if ((from === a && to === b) || (from === b && to === a)) {
+          if (!edgeSet.has(idx)) {
+            edgeSet.add(idx);
+            stepMap[idx] = ++step;
+          }
+        }
+      });
+    }
+    // Also highlight any other edge connecting two selected flow nodes
+    canvasState.connections.forEach((conn, idx) => {
+      const { from, to } = getConnectionEndpoints(conn);
+      if (nodeSet.has(from) && nodeSet.has(to) && !edgeSet.has(idx)) {
+        edgeSet.add(idx);
+        stepMap[idx] = ++step;
+      }
+    });
+    return { nodeSet, edgeSet, stepMap };
+  }, [flowDraft, canvasState.connections]);
+  const pricingProfile: PricingProfileId = useMemo(
+    () => resolvePricingProfile(canvasState.context?.pricingProfile, pricingCatalog).id,
+    [canvasState.context?.pricingProfile, pricingCatalog],
+  );
+  const healthReport = useMemo(
+    () => lintArchitecture(canvasState.objects, canvasState.connections),
+    [canvasState.objects, canvasState.connections],
+  );
+  const costEstimate = useMemo(
+    () =>
+      estimateArchitectureCost(
+        canvasState.objects,
+        canvasState.connections,
+        pricingProfile,
+        pricingCatalog,
+      ),
+    [canvasState.objects, canvasState.connections, pricingProfile, pricingCatalog],
+  );
+  const adrs = useMemo(
+    () => extractArchitectureADRs(canvasState.objects, canvasState.connections, canvasState.context),
+    [canvasState.objects, canvasState.connections, canvasState.context],
+  );
+  const outageSim = useMemo(
+    () =>
+      killedNodeName
+        ? simulateNodeOutage(killedNodeName, canvasState.objects, canvasState.connections)
+        : null,
+    [killedNodeName, canvasState.objects, canvasState.connections],
+  );
+  const flowNodeSet = useMemo(
+    () => draftPreview?.nodeSet ?? (activeFlow ? new Set(activeFlow.nodeNames) : null),
+    [draftPreview, activeFlow],
+  );
+  const flowEdgeSet = useMemo(
+    () => draftPreview?.edgeSet ?? (activeFlow ? new Set(activeFlow.connectionIndices) : null),
+    [draftPreview, activeFlow],
+  );
+  const activeStepMap = useMemo(
+    () => draftPreview?.stepMap ?? activeFlow?.stepMap ?? null,
+    [draftPreview, activeFlow],
+  );
+  const brokenEdgeSet = useMemo(
+    () => (outageSim ? new Set(outageSim.brokenConnectionIndices) : null),
+    [outageSim],
+  );
+  const mitigatedEdgeSet = useMemo(
+    () => (outageSim ? new Set(outageSim.mitigatedConnectionIndices) : null),
+    [outageSim],
+  );
+
+  // Reset walkthrough/outage overlays when switching designs
+  useEffect(() => {
+    setActiveFlowId(null);
+    setKilledNodeName(null);
+    setC4View('components');
+    setReviewDrawerTab(null);
+    setFlowDraft(null);
+    setEditingFlowName(null);
+  }, [localCacheKey]);
 
   useEffect(() => {
     if (!activeName) {
@@ -195,6 +339,7 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, refres
         name: canvasState.name || 'Untitled Design',
         description: canvasState.description || '',
         thumbnail: canvasState.thumbnail, // Will be updated after thumbnail upload
+        context: canvasState.context,
         objects: canvasState.objects,
         connections: canvasState.connections,
         designGroups: canvasState.designGroups,
@@ -1719,6 +1864,277 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, refres
            )}
         </div>
         
+        {/* Top-Center Floating Canvas Intelligence Bar */}
+        {canvasState.objects.length > 0 && (
+          <div
+            data-testid="canvas-intelligence-bar"
+            className={`absolute top-3 z-30 flex flex-wrap items-center gap-1.5 px-2.5 py-1.5 rounded-2xl bg-white/90 dark:bg-neutral-900/90 backdrop-blur-md border border-gray-200 dark:border-neutral-700 shadow-lg text-[11px] transition-all ${
+              anyRightDrawerOpen
+                ? 'left-4 max-w-[calc(100%-540px)] justify-start'
+                : 'left-1/2 -translate-x-1/2 max-w-[calc(100%-220px)] justify-center'
+            }`}
+          >
+            {/* Interactive Flow Walkthrough Selector + Manual Flow Builder */}
+            <div className="flex items-center gap-1 pr-1.5 border-r border-gray-200 dark:border-neutral-700">
+              <Workflow size={13} className="text-teal-600 dark:text-teal-400 shrink-0" />
+              <select
+                aria-label="Highlight critical flow"
+                value={activeFlowId || ''}
+                onChange={(e) => {
+                  setActiveFlowId(e.target.value || null);
+                  if (e.target.value) setKilledNodeName(null);
+                }}
+                className="bg-transparent text-gray-800 dark:text-gray-100 font-medium focus:outline-none max-w-[155px] truncate cursor-pointer"
+              >
+                <option value="" className="bg-white dark:bg-neutral-900">
+                  {flows.length > 0 ? `All Flows (${flows.length})` : 'No Flows'}
+                </option>
+                {flows.map((f) => (
+                  <option key={f.id} value={f.id} className="bg-white dark:bg-neutral-900">
+                    {f.name}
+                  </option>
+                ))}
+              </select>
+              {activeFlow && !activeFlow.synthetic && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setC4View('components');
+                    setKilledNodeName(null);
+                    setInspectedNodeName(null);
+                    setReviewDrawerTab(null);
+                    setEditingFlowName(activeFlow.name);
+                    setFlowDraft({
+                      name: activeFlow.name,
+                      nodeNames: [...activeFlow.nodeNames],
+                      invariant: activeFlow.invariant || '',
+                      enforcement: activeFlow.enforcement || '',
+                      recovery: activeFlow.recovery || '',
+                    });
+                  }}
+                  title={`Edit flow "${activeFlow.name}"`}
+                  aria-label="Edit selected flow"
+                  className="p-1 rounded-md text-teal-600 dark:text-teal-400 hover:bg-teal-50 dark:hover:bg-teal-950/50 transition-colors"
+                >
+                  <Pencil size={11} />
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  setC4View('components');
+                  setKilledNodeName(null);
+                  setInspectedNodeName(null);
+                  setReviewDrawerTab(null);
+                  setEditingFlowName(null);
+                  setFlowDraft({
+                    name: '',
+                    nodeNames: activeName ? [activeName] : [],
+                    invariant: '',
+                    enforcement: '',
+                    recovery: '',
+                  });
+                }}
+                title="Create a custom architecture flow"
+                className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-md bg-teal-600 hover:bg-teal-700 text-white font-semibold transition-colors"
+              >
+                <Plus size={11} />
+                <span>Flow</span>
+              </button>
+            </div>
+
+            {/* C4 Abstraction Zoom Toggle */}
+            {(canvasState.designGroups?.length || 0) > 0 && (
+              <button
+                type="button"
+                onClick={() => setC4View((v) => (v === 'components' ? 'groups' : 'components'))}
+                title="Toggle C4 group overview vs component detail"
+                className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg font-medium transition-colors ${
+                  c4View === 'groups'
+                    ? 'bg-indigo-600 text-white'
+                    : 'text-gray-700 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-neutral-800'
+                }`}
+              >
+                <Boxes size={13} />
+                <span>{c4View === 'groups' ? 'C4 Groups' : 'Components'}</span>
+              </button>
+            )}
+
+            {/* Orthogonal Bus Routing Toggle */}
+            <button
+              type="button"
+              onClick={() =>
+                setForceLinePattern((p) => (p === 'orthogonal' ? 'curved' : p === 'curved' ? null : 'orthogonal'))
+              }
+              title="Switch edge routing style (Auto / Orthogonal Bus / Curved)"
+              className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg font-medium transition-colors ${
+                forceLinePattern
+                  ? 'bg-sky-600 text-white'
+                  : 'text-gray-700 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-neutral-800'
+              }`}
+            >
+              <GitBranch size={13} />
+              <span>{forceLinePattern === 'orthogonal' ? 'Ortho Bus' : forceLinePattern === 'curved' ? 'Curved' : 'Routing'}</span>
+            </button>
+
+            {/* Well-Architected Health Score */}
+            <button
+              type="button"
+              onClick={() => {
+                setInspectedNodeName(null);
+                setFlowDraft(null);
+                setEditingFlowName(null);
+                setReviewDrawerTab((t) => (t === 'health' ? null : 'health'));
+              }}
+              className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg font-semibold transition-colors ${
+                healthReport.score >= 85
+                  ? 'text-emerald-700 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-950/50 hover:bg-emerald-100 dark:hover:bg-emerald-900/50'
+                  : 'text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/50 hover:bg-amber-100 dark:hover:bg-amber-900/50'
+              }`}
+              title="Open Well-Architected Linter"
+            >
+              <ShieldCheck size={13} />
+              <span>{healthReport.score}/100</span>
+            </button>
+
+            {/* ADRs */}
+            <button
+              type="button"
+              onClick={() => {
+                setInspectedNodeName(null);
+                setFlowDraft(null);
+                setEditingFlowName(null);
+                setReviewDrawerTab((t) => (t === 'adrs' ? null : 'adrs'));
+              }}
+              className="inline-flex items-center gap-1 px-2 py-1 rounded-lg font-medium text-gray-700 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-neutral-800 transition-colors"
+              title="View auto-derived Architecture Decision Records"
+            >
+              <Scale size={13} />
+              <span>ADRs</span>
+            </button>
+
+            {/* Live Cloud Cost & GPU Pill */}
+            <button
+              type="button"
+              onClick={() => {
+                setInspectedNodeName(null);
+                setFlowDraft(null);
+                setEditingFlowName(null);
+                setReviewDrawerTab((t) => (t === 'cost' ? null : 'cost'));
+              }}
+              className="inline-flex items-center gap-1 px-2 py-1 rounded-lg font-mono font-semibold text-teal-700 dark:text-teal-300 bg-teal-50 dark:bg-teal-950/50 hover:bg-teal-100 dark:hover:bg-teal-900/50 transition-colors"
+              title="Rough-Order Monthly Cloud & GPU Cost Estimate"
+            >
+              <DollarSign size={12} />
+              <span>
+                ~${costEstimate.monthlyUsd >= 1000 ? `${(costEstimate.monthlyUsd / 1000).toFixed(1)}k` : costEstimate.monthlyUsd}/mo
+                {costEstimate.totalGpus > 0 ? ` · ${costEstimate.totalGpus} GPU` : ''}
+              </span>
+            </button>
+
+            {/* Export RFC / Mermaid / Terraform */}
+            <button
+              type="button"
+              onClick={() => {
+                setInspectedNodeName(null);
+                setFlowDraft(null);
+                setEditingFlowName(null);
+                setReviewDrawerTab((t) => (t === 'export' ? null : 'export'));
+              }}
+              className="inline-flex items-center gap-1 px-2 py-1 rounded-lg font-medium text-gray-700 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-neutral-800 transition-colors"
+              title="Export Mermaid, Markdown RFC, Terraform, or Kubernetes YAML"
+            >
+              <FileCode2 size={13} />
+              <span>Export</span>
+            </button>
+          </div>
+        )}
+
+        {/* Active Flow Walkthrough OR Chaos Outage Simulation Banner */}
+        {(activeFlow || outageSim || flowDraft) && (
+          <div
+            data-testid="canvas-overlay-banner"
+            className={`absolute bottom-4 z-30 rounded-xl border px-3.5 py-2.5 shadow-xl backdrop-blur-md text-xs transition-all ${
+              anyRightDrawerOpen
+                ? 'left-4 max-w-[calc(100%-540px)]'
+                : 'left-1/2 -translate-x-1/2 max-w-[640px] w-[90%]'
+            } ${
+              outageSim
+                ? 'bg-red-950/90 border-red-700 text-red-50'
+                : 'bg-neutral-900/92 border-teal-700 text-gray-100'
+            }`}
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div className="space-y-1 min-w-0">
+                {flowDraft ? (
+                  <>
+                    <div className="flex items-center gap-1.5 font-bold text-teal-300">
+                      <Workflow size={14} className="shrink-0" />
+                      <span>
+                        Flow Recording Mode: {flowDraft.name.trim() || 'New Flow'} ({flowDraft.nodeNames.length} node{flowDraft.nodeNames.length === 1 ? '' : 's'} selected)
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-gray-200 leading-snug">
+                      Click components on the canvas in request order to add/remove them. Connected arrows highlight and number automatically.
+                    </p>
+                  </>
+                ) : outageSim ? (
+                  <>
+                    <div className="flex items-center gap-1.5 font-bold text-red-200">
+                      <ZapOff size={14} className="shrink-0" />
+                      <span>
+                        Chaos Outage: {outageSim.killedDisplayName} — {outageSim.impactedCount} impacted · {outageSim.degradedCount} degraded
+                      </span>
+                    </div>
+                    {outageSim.recoveryNotes.length > 0 ? (
+                      <p className="text-[11px] text-red-100/90 leading-snug">
+                        <span className="font-semibold">Documented recovery:</span>{' '}
+                        {outageSim.recoveryNotes[0].recovery}
+                      </p>
+                    ) : (
+                      <p className="text-[11px] text-red-100/80 leading-snug">
+                        Red dashed edges indicate synchronous failure propagation; amber nodes are buffered or degraded.
+                      </p>
+                    )}
+                  </>
+                ) : activeFlow ? (
+                  <>
+                    <div className="flex items-center gap-1.5 font-bold text-teal-300">
+                      <Workflow size={14} className="shrink-0" />
+                      <span>
+                        Flow: {activeFlow.name} ({activeFlow.connectionIndices.length} hops · {activeFlow.nodeNames.length} nodes)
+                      </span>
+                    </div>
+                    {activeFlow.invariant && (
+                      <p className="text-[11px] text-gray-200 leading-snug">
+                        <span className="font-semibold text-teal-300">Invariant:</span> {activeFlow.invariant}
+                      </p>
+                    )}
+                    {activeFlow.recovery && (
+                      <p className="text-[11px] text-gray-300 leading-snug">
+                        <span className="font-semibold text-amber-300">Recovery:</span> {activeFlow.recovery}
+                      </p>
+                    )}
+                  </>
+                ) : null}
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveFlowId(null);
+                  setKilledNodeName(null);
+                  setFlowDraft(null);
+                  setEditingFlowName(null);
+                }}
+                aria-label="Clear active overlay"
+                className="p-1 rounded-lg hover:bg-white/10 shrink-0"
+              >
+                <X size={15} />
+              </button>
+            </div>
+          </div>
+        )}
+
         {/* Zoom controls */}
         <div className="absolute bottom-4 right-4 flex flex-col gap-1 z-[1001]">
           <button
@@ -1845,6 +2261,104 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, refres
           }}
         >
           <Layer>
+            {c4View === 'groups' && (canvasState.designGroups?.length || 0) > 0 ? (() => {
+              const groups = canvasState.designGroups || [];
+              const groupBounds = groups.map((g, idx) => {
+                const gx = g.uidata?.x ?? 120 + idx * 320;
+                const gy = g.uidata?.y ?? 160;
+                const gw = Math.max(220, g.uidata?.width ?? 240);
+                const gh = Math.max(140, g.uidata?.height ?? 160);
+                const memberNames = (g.designs || []).map((m: any) => (typeof m === 'string' ? m : m?.name)).filter(Boolean);
+                return { g, gx, gy, gw, gh, memberNames };
+              });
+              const nodeToGroup = new Map<string, number>();
+              groupBounds.forEach((gb, idx) => gb.memberNames.forEach((n: string) => nodeToGroup.set(n, idx)));
+              const interGroupMap = new Map<string, { fromIdx: number; toIdx: number; count: number }>();
+              for (const conn of canvasState.connections) {
+                const { from, to } = getConnectionEndpoints(conn);
+                const fi = nodeToGroup.get(from);
+                const ti = nodeToGroup.get(to);
+                if (fi === undefined || ti === undefined || fi === ti) continue;
+                const key = `${fi}->${ti}`;
+                const prev = interGroupMap.get(key);
+                interGroupMap.set(key, { fromIdx: fi, toIdx: ti, count: (prev?.count ?? 0) + 1 });
+              }
+              return (
+                <>
+                  {Array.from(interGroupMap.values()).map(({ fromIdx, toIdx, count }) => {
+                    const a = groupBounds[fromIdx];
+                    const b = groupBounds[toIdx];
+                    const ax = a.gx + a.gw / 2;
+                    const ay = a.gy + a.gh / 2;
+                    const bx = b.gx + b.gw / 2;
+                    const by = b.gy + b.gh / 2;
+                    return (
+                      <KonvaGroup key={`c4-edge-${fromIdx}-${toIdx}`} listening={false}>
+                        <KonvaArrow
+                          points={[ax, ay, bx, by]}
+                          stroke="#14B8A6"
+                          fill="#14B8A6"
+                          strokeWidth={3}
+                          pointerLength={12}
+                          pointerWidth={12}
+                          opacity={0.75}
+                        />
+                        <Rect x={(ax + bx) / 2 - 28} y={(ay + by) / 2 - 11} width={56} height={22} fill="#0F172A" stroke="#14B8A6" strokeWidth={1} cornerRadius={6} />
+                        <KonvaText x={(ax + bx) / 2 - 28} y={(ay + by) / 2 - 6} width={56} text={`${count} edge${count > 1 ? 's' : ''}`} fontSize={11} fill="#E2E8F0" align="center" />
+                      </KonvaGroup>
+                    );
+                  })}
+                  {groupBounds.map(({ g, gx, gy, gw, gh, memberNames }) => (
+                    <KonvaGroup
+                      key={`c4-group-${g.id}`}
+                      x={gx}
+                      y={gy}
+                      onClick={() => setC4View('components')}
+                      onTap={() => setC4View('components')}
+                    >
+                      <Rect
+                        width={gw}
+                        height={gh}
+                        fill="#0F172A"
+                        stroke={g.uidata?.borderColor || '#38BDF8'}
+                        strokeWidth={3}
+                        cornerRadius={16}
+                        shadowBlur={14}
+                        shadowColor="#000000"
+                        shadowOpacity={0.35}
+                      />
+                      <KonvaText
+                        x={16}
+                        y={20}
+                        width={gw - 32}
+                        text={g.displayName || g.name}
+                        fontSize={18}
+                        fontStyle="bold"
+                        fill="#F8FAFC"
+                      />
+                      <KonvaText
+                        x={16}
+                        y={48}
+                        width={gw - 32}
+                        text={`${memberNames.length} component${memberNames.length === 1 ? '' : 's'} — click to drill in`}
+                        fontSize={12}
+                        fill="#94A3B8"
+                      />
+                      <KonvaText
+                        x={16}
+                        y={74}
+                        width={gw - 32}
+                        text={memberNames.slice(0, 6).join(' · ') + (memberNames.length > 6 ? ` +${memberNames.length - 6}` : '')}
+                        fontSize={11}
+                        fill="#CBD5E1"
+                        wrap="word"
+                      />
+                    </KonvaGroup>
+                  ))}
+                </>
+              );
+            })() : (
+              <>
             {/* Render design groups (behind everything) */}
             <DesignGroupRenderer
               designGroups={canvasState.designGroups || []}
@@ -1878,6 +2392,11 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, refres
               designGroups={canvasState.designGroups}
               groupDragState={groupDragState}
               activeConnectionIndex={activeConnectionIndex}
+              highlightedIndices={flowEdgeSet}
+              stepMap={activeStepMap}
+              brokenIndices={brokenEdgeSet}
+              mitigatedIndices={mitigatedEdgeSet}
+              forceLinePattern={forceLinePattern}
               onConnectionClick={(index) => {
                 setActiveConnectionIndex(index);
                 setActiveName(null);
@@ -1914,7 +2433,23 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, refres
                 obj={obj} 
                 active={activeName === obj.name}
                 isGrayedOut={isOverlappedByHigher(obj.name, obj)}
+                dimmed={Boolean(flowNodeSet && !flowNodeSet.has(obj.name))}
+                lintSeverity={healthReport.nodeSeverities[obj.name]}
+                outageStatus={outageSim?.statuses[obj.name]}
                 onSelect={() => {
+                  if (flowDraft && isArchNode(obj)) {
+                    setFlowDraft((prev) => {
+                      if (!prev) return prev;
+                      const exists = prev.nodeNames.includes(obj.name);
+                      return {
+                        ...prev,
+                        nodeNames: exists
+                          ? prev.nodeNames.filter((n) => n !== obj.name)
+                          : [...prev.nodeNames, obj.name],
+                      };
+                    });
+                    return;
+                  }
                   // Close any open text editing when selecting a different object
                   if (activeName !== obj.name) {
                     setEditingTextName(null);
@@ -1958,11 +2493,16 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, refres
                 stageScale={scale}
                 onOpenInspector={() => {
                   setActiveName(obj.name);
+                  setReviewDrawerTab(null);
+                  setFlowDraft(null);
+                  setEditingFlowName(null);
                   setInspectedNodeName(obj.name);
                 }}
               />
             );
             })}
+              </>
+            )}
           </Layer>
         </Stage>
 
@@ -2088,6 +2628,11 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, refres
             <NodeInspectorDrawer
               node={inspectedObj}
               connections={canvasState.connections}
+              isOutageSimulated={killedNodeName === inspectedObj.name}
+              onToggleOutage={(nodeName) => {
+                setActiveFlowId(null);
+                setKilledNodeName((prev) => (prev === nodeName ? null : nodeName));
+              }}
               onClose={() => setInspectedNodeName(null)}
               onSelectNode={(neighborName) => {
                 setActiveName(neighborName);
@@ -2120,6 +2665,163 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, refres
             />
           );
         })()}
+        {/* Right-side Architecture Review Workbench Drawer (Health Linter, ADRs, Cost, Export) */}
+        {reviewDrawerTab && (
+          <ArchitectureReviewDrawer
+            designName={canvasState.name}
+            designContext={canvasState.context}
+            objects={canvasState.objects}
+            connections={canvasState.connections}
+            designGroups={canvasState.designGroups || []}
+            health={healthReport}
+            cost={costEstimate}
+            adrs={adrs}
+            pricingProfile={pricingProfile}
+            pricingCatalog={pricingCatalog}
+            initialTab={reviewDrawerTab}
+            onClose={() => setReviewDrawerTab(null)}
+            onFocusNode={(nodeName) => {
+              setC4View('components');
+              setActiveName(nodeName);
+              setReviewDrawerTab(null);
+              setInspectedNodeName(nodeName);
+            }}
+            onAskAI={(prompt, selectedNodeName) => {
+              setReviewDrawerTab(null);
+              window.dispatchEvent(
+                new CustomEvent('nighutlabs:ask-ai', {
+                  detail: { prompt, selectedNodeName },
+                }),
+              );
+            }}
+            onSaveADR={(input) => {
+              const nextContext = upsertCustomADR(canvasState.context, input);
+              dispatch({ type: 'SET_STATE', payload: { context: nextContext } });
+              toast.success(`Saved ADR "${input.title.trim()}". Click Save to persist.`);
+            }}
+            onDeleteADR={(adr) => {
+              const nextContext = deleteADR(canvasState.context, adr);
+              dispatch({ type: 'SET_STATE', payload: { context: nextContext } });
+              toast.success(`Removed ${adr.id}. Click Save to persist.`);
+            }}
+            onChangePricingProfile={(nextProfile) => {
+              const nextContext = {
+                ...(canvasState.context && typeof canvasState.context === 'object' ? canvasState.context : {}),
+                pricingProfile: nextProfile,
+              };
+              dispatch({ type: 'SET_STATE', payload: { context: nextContext } });
+            }}
+            onUpdateNodeCostOverride={(nodeName, overrideUsd) => {
+              const targetObj = canvasState.objects.find((o) => o.name === nodeName);
+              if (!targetObj) return;
+              const existingContext =
+                targetObj.context && typeof targetObj.context === 'object' ? targetObj.context : {};
+              const existingSpec =
+                existingContext.runtimeSpec && typeof existingContext.runtimeSpec === 'object'
+                  ? { ...(existingContext.runtimeSpec as Record<string, unknown>) }
+                  : {};
+              if (overrideUsd === null) {
+                delete existingSpec.monthlyCostOverrideUsd;
+              } else {
+                existingSpec.monthlyCostOverrideUsd = overrideUsd;
+              }
+              updateObject(nodeName, {
+                context: {
+                  ...existingContext,
+                  runtimeSpec: existingSpec,
+                },
+              });
+              toast.success(
+                overrideUsd === null
+                  ? `Reset ${targetObj.displayName || nodeName} to auto cost.`
+                  : `Set ${targetObj.displayName || nodeName} cost to $${overrideUsd.toLocaleString()}/mo.`,
+              );
+            }}
+          />
+        )}
+        {/* Right-side Manual Flow Builder Drawer */}
+        {flowDraft && (
+          <FlowEditorDrawer
+            draft={flowDraft}
+            editingFlowName={editingFlowName}
+            objects={canvasState.objects}
+            connections={canvasState.connections}
+            onChange={setFlowDraft}
+            onConnectNodes={(fromName, toName) => {
+              const sourceObj = canvasState.objects.find((o) => o.name === fromName);
+              const targetObj = canvasState.objects.find((o) => o.name === toName);
+              if (!sourceObj || !targetObj) return;
+              const optimalAnchors = findOptimalAnchors(sourceObj, targetObj);
+              const typeDef = getConnectionTypeDefinition(selectedConnectionType);
+              const defaultStyle = typeDef?.defaultStyle;
+              const defaultData = getDefaultConnectionData(selectedConnectionType);
+              dispatch({
+                type: 'ADD_CONNECTION',
+                payload: {
+                  name: `${sourceObj.displayName || fromName} → ${targetObj.displayName || toName}`,
+                  connectionType: selectedConnectionType,
+                  connectionData: defaultData,
+                  from: fromName,
+                  to: toName,
+                  fromPoint: optimalAnchors.fromPoint,
+                  toPoint: optimalAnchors.toPoint,
+                  uidata: {
+                    borderColor: defaultStyle?.borderColor || '#14B8A6',
+                    borderThickness: defaultStyle?.borderThickness || 2,
+                    borderStyle: defaultStyle?.borderStyle || 'solid',
+                    arrowType: defaultStyle?.arrowType || 'filled',
+                    linePattern: selectedLinePattern,
+                  },
+                },
+              });
+              toast.success(`Connected ${sourceObj.displayName || fromName} → ${targetObj.displayName || toName}`);
+            }}
+            onSave={() => {
+              const updatedObjects = upsertCanvasFlow(
+                canvasState.objects,
+                flowDraft,
+                editingFlowName,
+              );
+              updatedObjects.forEach((nextObj, idx) => {
+                if (nextObj !== canvasState.objects[idx]) {
+                  updateObject(nextObj.name, { context: nextObj.context });
+                }
+              });
+              const savedName = flowDraft.name.trim();
+              const nextFlows = extractCanvasFlows(updatedObjects, canvasState.connections);
+              const created = nextFlows.find(
+                (f) => f.name.toLowerCase() === savedName.toLowerCase(),
+              );
+              setFlowDraft(null);
+              setEditingFlowName(null);
+              if (created) setActiveFlowId(created.id);
+              toast.success(`Flow "${savedName}" updated. Click Save to persist.`);
+            }}
+            onDelete={
+              editingFlowName
+                ? () => {
+                    const updatedObjects = deleteCanvasFlow(
+                      canvasState.objects,
+                      editingFlowName,
+                    );
+                    updatedObjects.forEach((nextObj, idx) => {
+                      if (nextObj !== canvasState.objects[idx]) {
+                        updateObject(nextObj.name, { context: nextObj.context });
+                      }
+                    });
+                    toast.success(`Removed flow "${editingFlowName}". Click Save to persist.`);
+                    setActiveFlowId(null);
+                    setFlowDraft(null);
+                    setEditingFlowName(null);
+                  }
+                : undefined
+            }
+            onClose={() => {
+              setFlowDraft(null);
+              setEditingFlowName(null);
+            }}
+          />
+        )}
       </section>
     </div>
   );
