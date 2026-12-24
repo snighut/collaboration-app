@@ -15,6 +15,7 @@ import {
   Sparkles,
   Scale,
   Cpu,
+  ZapOff,
 } from 'lucide-react';
 import type { CanvasObject, Connection } from '../types';
 import { ARCHITECTURE_COMPONENTS } from '../constants';
@@ -34,6 +35,8 @@ interface NodeInspectorDrawerProps {
   onSelectNode: (name: string) => void;
   onUpdateRuntimeSpec: (nodeName: string, nextSpec: NodeRuntimeSpec) => void;
   onAskAI: (prompt: string, selectedNodeName?: string) => void;
+  isOutageSimulated?: boolean;
+  onToggleOutage?: (nodeName: string) => void;
 }
 
 type InspectorTab = 'overview' | 'iac' | 'ai';
@@ -53,6 +56,8 @@ const NodeInspectorDrawer: React.FC<NodeInspectorDrawerProps> = ({
   onSelectNode,
   onUpdateRuntimeSpec,
   onAskAI,
+  isOutageSimulated = false,
+  onToggleOutage,
 }) => {
   const [activeTab, setActiveTab] = useState<InspectorTab>('overview');
   const [specFormat, setSpecFormat] = useState<SpecFormat>('terraform');
@@ -141,6 +146,11 @@ const NodeInspectorDrawer: React.FC<NodeInspectorDrawerProps> = ({
       description: 'Specify golden signals, queue/GPU saturation alarms, and runbook checks.',
       prompt: `Define production SLOs, Prometheus metrics, and alert thresholds for "${details.displayName}" (${details.type}, purpose: ${details.purpose}).`,
     },
+    {
+      title: 'Patch this node & neighbors (subgraph refinement)',
+      description: 'Propose targeted architectural upgrades around this component without redesigning the whole system.',
+      prompt: `Propose a targeted subgraph patch focused only on "${details.displayName}" (${details.type}) and its immediate neighbors (${neighborSummary}): add high-availability failover, caching/buffering, or security hardening while preserving the rest of the loaded design.`,
+    },
   ];
 
   return (
@@ -191,14 +201,31 @@ const NodeInspectorDrawer: React.FC<NodeInspectorDrawerProps> = ({
             </div>
           </div>
         </div>
-        <button
-          type="button"
-          onClick={onClose}
-          aria-label="Close node inspector"
-          className="p-1.5 rounded-lg text-gray-500 hover:text-gray-900 dark:text-gray-400 dark:hover:text-white hover:bg-gray-100 dark:hover:bg-neutral-800 transition-colors"
-        >
-          <X size={16} />
-        </button>
+        <div className="flex items-center gap-1 shrink-0">
+          {onToggleOutage && (
+            <button
+              type="button"
+              onClick={() => onToggleOutage(node.name)}
+              title={isOutageSimulated ? 'Stop outage simulation' : 'Simulate outage blast radius'}
+              className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-medium border transition-colors ${
+                isOutageSimulated
+                  ? 'bg-red-600 text-white border-red-600 hover:bg-red-700'
+                  : 'border-red-300/70 dark:border-red-900 text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40'
+              }`}
+            >
+              <ZapOff size={13} />
+              <span>{isOutageSimulated ? 'Restore' : 'Kill Node'}</span>
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close node inspector"
+            className="p-1.5 rounded-lg text-gray-500 hover:text-gray-900 dark:text-gray-400 dark:hover:text-white hover:bg-gray-100 dark:hover:bg-neutral-800 transition-colors"
+          >
+            <X size={16} />
+          </button>
+        </div>
       </div>
 
       {/* Tabs */}

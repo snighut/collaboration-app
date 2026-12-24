@@ -107,10 +107,13 @@ export function transformToBackendSchema(data: {
   name: string;
   description: string;
   thumbnail: string | null;
+  context?: Record<string, unknown>;
   objects: CanvasObject[];
   connections: Connection[];
   designGroups?: DesignGroup[];
 }) {
+  const baseContext =
+    data.context && typeof data.context === 'object' ? { ...data.context } : {};
   return {
     name: data.name,
     description: data.description,
@@ -118,6 +121,7 @@ export function transformToBackendSchema(data: {
     context: {
       category: 'general',
       tags: [],
+      ...baseContext,
     },
     items: data.objects.map(canvasObjectToDesignItem),
     connections: data.connections.map(connectionToNewSchema),

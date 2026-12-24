@@ -20,6 +20,7 @@ export async function loadCanvasDesign(
       success: true,
       data: {
         ...cached,
+        context: cached.context ?? (result.data.context as Record<string, unknown> | undefined),
         objects: cached.objects.map(object => {
           const saved = savedItems.get(object.name);
           return object.context === undefined && saved?.context !== undefined
@@ -37,6 +38,7 @@ export async function loadCanvasDesign(
       name: design.name || '',
       description: design.description || '',
       thumbnail: design.thumbnail || null,
+      context: design.context as Record<string, unknown> | undefined,
       ...transformFromBackendSchema(design),
       x: design.data?.x || 0,
       y: design.data?.y || 0,

@@ -10,6 +10,7 @@ export interface NodeRuntimeSpec {
   port: number;
   storageGi: number;
   image: string;
+  monthlyCostOverrideUsd?: number | null;
 }
 
 export interface NodeFlowContract {
@@ -184,6 +185,11 @@ export function extractNodeDetails(
     port: typeof rawSpec.port === 'number' && rawSpec.port > 0 ? Math.min(65535, Math.round(rawSpec.port)) : defaults.port,
     storageGi: typeof rawSpec.storageGi === 'number' && rawSpec.storageGi >= 0 ? Math.min(10000, Math.round(rawSpec.storageGi)) : defaults.storageGi,
     image: typeof rawSpec.image === 'string' && rawSpec.image.trim() ? rawSpec.image.trim() : defaults.image,
+    ...(typeof rawSpec.monthlyCostOverrideUsd === 'number' &&
+    Number.isFinite(rawSpec.monthlyCostOverrideUsd) &&
+    rawSpec.monthlyCostOverrideUsd >= 0
+      ? { monthlyCostOverrideUsd: Math.round(rawSpec.monthlyCostOverrideUsd) }
+      : {}),
   };
 
   const mechanisms = readStringArray(ctx.mechanisms);
@@ -233,7 +239,7 @@ export function extractNodeDetails(
           enforcement: typeof f.enforcement === 'string' ? f.enforcement : '',
           recovery: typeof f.recovery === 'string' ? f.recovery : '',
         }))
-        .filter((f) => f.invariant || f.enforcement || f.recovery)
+        .filter((f) => f.name.trim() || f.invariant || f.enforcement || f.recovery)
     : [];
 
   const localOperations = readStringArray(ctx.localOperations);

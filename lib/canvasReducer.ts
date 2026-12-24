@@ -7,6 +7,7 @@ export interface CanvasState {
   name: string;
   description: string;
   thumbnail: string | null;
+  context?: Record<string, unknown>;
   objects: CanvasObject[];
   connections: Connection[];
   designGroups: DesignGroup[];
@@ -139,6 +140,7 @@ export function canvasReducer(state: CanvasState, action: CanvasAction): CanvasS
         name: '',
         description: '',
         thumbnail: null,
+        context: undefined,
         objects: [],
         connections: [],
         designGroups: [],
