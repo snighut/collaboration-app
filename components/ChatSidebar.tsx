@@ -733,12 +733,6 @@ const ChatSidebar: React.FC<{ sourceDesignId?: string; sourceDesignName?: string
                   </button>
                 </div>
               )}
-              {attachment && (
-                <p className="text-xs text-gray-500 dark:text-gray-400">
-                  This file stays available for follow-up questions until removed or replaced. New chat clears all context.
-                  {' '}Generate Design does not upload files. Use Chat to extract requirements first, then remove the attachment to generate from the conversation.
-                </p>
-              )}
               {isDesignId(sourceDesignId) && (
                 <label className="flex items-start gap-2 text-xs text-gray-700 dark:text-gray-300">
                   <input type="checkbox" checked={refineAsNewDraft} disabled={isBusy}
