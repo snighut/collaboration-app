@@ -39,7 +39,7 @@ import { generateThumbnailFromStage } from '../lib/thumbnailGenerator';
 
 import { useEffect } from 'react';
 import { getDesignCache, getDesignCacheKey, setDesignCache, clearDesignCache } from '../lib/localCache';
-import { loadCanvasDesign } from '../lib/designCanvasLoad';
+import { buildForkContext, loadCanvasDesign } from '../lib/designCanvasLoad';
 import { canvasReducer, CanvasState } from '../lib/canvasReducer';
 import { createDesign } from '@/app/actions/createDesign';
 import { transformFromBackendSchema, transformToBackendSchema } from '../lib/schemaTransform';
@@ -278,16 +278,45 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, onAcce
     dispatch({ type: 'RESET' });
     onTitleChange?.('');
     if (!designId || designId === 'new') {
-      const cached = getDesignCache<CanvasState>(localCacheKey);
+      const anonNewKey = getDesignCacheKey('new', null);
+      let cached = getDesignCache<CanvasState>(localCacheKey);
+      if (!cached && session?.user.id && anonNewKey !== localCacheKey) {
+        const anonCached = getDesignCache<CanvasState>(anonNewKey);
+        if (anonCached) {
+          cached = anonCached;
+          setDesignCache(localCacheKey, anonCached);
+          clearDesignCache(anonNewKey);
+        }
+      }
       if (cached) dispatch({ type: 'SET_STATE', payload: cached });
       setLoadedCacheKey(localCacheKey);
       setLoading(false);
     } else {
-      loadCanvasDesign(localCacheKey, () => getDesign(designId, session?.access_token), !refreshCanvas)
+      const anonymousKey = session?.user.id ? getDesignCacheKey(designId, null) : undefined;
+      loadCanvasDesign(
+        localCacheKey,
+        () => getDesign(designId, session?.access_token),
+        !refreshCanvas,
+        anonymousKey,
+      )
         .then((result) => {
           if (!current) return;
           if (result.success && result.data) {
             dispatch({ type: 'SET_STATE', payload: result.data });
+            if (result.promotedAnonymousDraft) {
+              toast.info(
+                result.data.isOwner === false
+                  ? 'Local edits restored — click Save Copy to save to your account.'
+                  : 'Local edits restored — click Save to persist.',
+              );
+              if (typeof window !== 'undefined') {
+                const url = new URL(window.location.href);
+                if (url.searchParams.has('fork')) {
+                  url.searchParams.delete('fork');
+                  window.history.replaceState({}, '', url.toString());
+                }
+              }
+            }
           } else {
             setLoadError(result.error || 'Failed to load design');
           }
@@ -324,15 +353,19 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, onAcce
     }
   }, [canvasState, onTitleChange, onAccessChange, authLoading, loadedCacheKey, localCacheKey, session?.access_token]);
 
-  // Save handler      
+  // Save handler (saves owned designs via PUT, or forks non-owned public designs via POST)
   const handleSave = async () => {
-    if (isReadOnlyShowcase) {
-      toast.info('Read-only showcase: only the design owner can save changes.');
-      return;
-    }
+    const shouldFork = Boolean(designId && designId !== 'new' && canvasState.isOwner === false);
     if (!session) {
+      if ((canvasState.objects && canvasState.objects.length > 0) || (canvasState.connections && canvasState.connections.length > 0)) {
+        setDesignCache(localCacheKey, canvasState);
+      }
       if (typeof window !== 'undefined') {
-        const fullPath = window.location.pathname + window.location.search;
+        const url = new URL(window.location.href);
+        if (designId && designId !== 'new') {
+          url.searchParams.set('fork', '1');
+        }
+        const fullPath = url.pathname + url.search;
         window.location.href = `/login?redirect=${encodeURIComponent(fullPath)}`;
         return;
       }
@@ -350,13 +383,17 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, onAcce
       // Step 1: First, create or update the design to get an ID (if needed)
       let result;
       let newId = id;
+      const forkRunToken =
+        typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+          ? crypto.randomUUID()
+          : `${Date.now()}`;
       
       // Transform to new backend schema
       const backendSchema = transformToBackendSchema({
         name: canvasState.name || 'Untitled Design',
         description: canvasState.description || '',
-        thumbnail: canvasState.thumbnail, // Will be updated after thumbnail upload
-        context: canvasState.context,
+        thumbnail: shouldFork ? null : canvasState.thumbnail, // Fresh thumbnail uploaded below for forks
+        context: shouldFork ? buildForkContext(canvasState.context, forkRunToken) : canvasState.context,
         objects: canvasState.objects,
         connections: canvasState.connections,
         designGroups: canvasState.designGroups,
@@ -365,19 +402,32 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, onAcce
       // Send the flattened backend schema directly (no nested 'data' field)
       const payload = backendSchema;
       
-      if (!id || id === 'new') {
+      if (!id || id === 'new' || shouldFork) {
         result = await createDesign({ ...payload }, accessToken);
         if (!isCurrentSave()) return;
         if (result.success && result.id) {
           newId = result.id;
+          clearDesignCache(localCacheKey);
           // Update the URL to use the new id
           if (typeof window !== 'undefined') {
             const url = new URL(window.location.href);
             url.searchParams.set('id', result.id);
+            url.searchParams.delete('fork');
             window.history.replaceState({}, '', url.toString());
           }
-          // Update state with the new ID
-          dispatch({ type: 'SET_STATE', payload: { id: newId } });
+          // Update state with the new owned ID
+          dispatch({
+            type: 'SET_STATE',
+            payload: {
+              id: newId,
+              isOwner: true,
+              isPublic: false,
+              context: payload.context as Record<string, unknown> | undefined,
+            },
+          });
+          if (shouldFork) {
+            toast.success('Saved a copy to your account!');
+          }
         }
       } else {
         result = await saveDesign({ ...payload }, id, accessToken);
@@ -1207,15 +1257,18 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, onAcce
           </div>
         </div>
       )}
-      {/* Save icon for mobile/iPhone view */}
-      {!isReadOnlyShowcase && (
+      {/* Save / Save Copy icon for mobile/iPhone view */}
       <div className="fixed top-20 right-4 z-[2000] flex items-center md:hidden mr-12">
         <button
           data-testid="canvas-save-button-mobile"
           onClick={handleSave}
-          className="p-3 rounded-full bg-blue-600 text-white shadow-lg hover:bg-blue-700 active:bg-blue-800 transition-colors"
+          className={`p-3 rounded-full text-white shadow-lg transition-colors ${
+            isReadOnlyShowcase
+              ? 'bg-teal-600 hover:bg-teal-700 active:bg-teal-800'
+              : 'bg-blue-600 hover:bg-blue-700 active:bg-blue-800'
+          }`}
           disabled={saving}
-          aria-label="Save Design"
+          aria-label={isReadOnlyShowcase ? 'Save Copy to Your Account' : 'Save Design'}
         >
           {saving ? (
             <svg className="animate-spin w-6 h-6" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" stroke="white" strokeWidth="4" fill="none" opacity="0.3"/><path d="M12 2a10 10 0 0 1 10 10" stroke="white" strokeWidth="4" fill="none"/></svg>
@@ -1226,20 +1279,21 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, onAcce
           )}
         </button>
       </div>
-      )}
-      {/* Save button for desktop view (hidden on read-only showcase) */}
-      {!isReadOnlyShowcase && (
+      {/* Save / Save Copy button for desktop view */}
       <div className="fixed top-3 right-3 z-[2000] hidden md:flex items-center">
         <button
           data-testid="canvas-save-button"
           onClick={handleSave}
-          className="px-5 py-2 rounded-lg bg-blue-600 text-white font-bold shadow-lg hover:bg-blue-700 active:bg-blue-800 transition-colors text-base"
+          className={`px-4 py-2 rounded-lg text-white font-bold shadow-lg transition-colors text-sm ${
+            isReadOnlyShowcase
+              ? 'bg-teal-600 hover:bg-teal-700 active:bg-teal-800'
+              : 'bg-blue-600 hover:bg-blue-700 active:bg-blue-800'
+          }`}
           disabled={saving}
         >
-          {saving ? 'Saving...' : saveSuccess ? 'Saved!' : 'Save'}
+          {saving ? 'Saving...' : saveSuccess ? 'Saved!' : isReadOnlyShowcase ? 'Save Copy' : 'Save'}
         </button>
       </div>
-      )}
       {/* Left Panel: Architecture Components */}
       <aside className={`w-full md:w-1/5 md:min-w-[300px] ${mobilePanelExpanded ? 'h-[40%]' : 'h-auto'} md:h-full bg-gray-50 dark:bg-neutral-800 border-r border-gray-200 dark:border-neutral-700 flex flex-col transition-all duration-300`}>
         {/* Mobile Toggle Header */}
