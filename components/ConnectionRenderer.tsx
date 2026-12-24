@@ -642,11 +642,8 @@ const ConnectionRenderer: React.FC<ConnectionRendererProps> = ({
 
         const pathData = getPathData();
 
-        // Render based on arrow type and line pattern
+        // Render based on arrow type and line pattern (uses outer effectiveLinePattern so forceLinePattern applies)
         const renderConnection = () => {
-          // Default to orthogonal (90-degree corners) for professional appearance
-          const effectiveLinePattern = linePattern || 'orthogonal';
-          
           // Handle different line patterns
           if (effectiveLinePattern === 'curved') {
             const pathData = getSmoothCurvedPathWithAnchors(
