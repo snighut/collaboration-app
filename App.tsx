@@ -98,7 +98,7 @@ const App: React.FC = () => {
     <div className="min-h-screen flex flex-col bg-neutral-50 dark:bg-neutral-950 text-neutral-900 dark:text-neutral-100 transition-colors duration-200">
       {/* Header */}
       <header className="sticky top-0 z-40 h-16 bg-white/80 dark:bg-neutral-950/80 backdrop-blur-md border-b border-neutral-200/80 dark:border-neutral-800/80">
-        <div className="max-w-5xl mx-auto h-full px-6 flex items-center justify-between gap-4">
+        <div className="max-w-7xl mx-auto h-full px-6 lg:px-8 flex items-center justify-between gap-4">
           <div className="flex items-center gap-3 min-w-0">
             <span className="text-sm sm:text-base font-semibold tracking-tight text-neutral-900 dark:text-neutral-100 truncate">
               Swapnil Nighut
@@ -149,7 +149,7 @@ const App: React.FC = () => {
       </header>
 
       <main className="flex-1">
-        <div className="max-w-5xl mx-auto px-6">
+        <div className="max-w-7xl mx-auto px-6 lg:px-8">
           {/* Hero */}
           <section className="pt-14 pb-12 sm:pt-20 sm:pb-16 border-b border-neutral-200/80 dark:border-neutral-800/80">
             <div className="inline-flex items-center gap-2 rounded-full border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-900 px-3 py-1 text-xs font-medium text-neutral-600 dark:text-neutral-300 mb-6">
@@ -167,7 +167,7 @@ const App: React.FC = () => {
               Scaling consumer platforms &amp; pragmatic AI systems.
             </h1>
 
-            <p className="mt-5 text-base sm:text-lg leading-relaxed text-neutral-600 dark:text-neutral-400 max-w-2xl">
+            <p className="mt-5 text-base sm:text-lg leading-relaxed text-neutral-600 dark:text-neutral-400 max-w-3xl">
               9+ years building high-availability systems for millions of users. Currently focused on AI evals, automated testing pipelines with Playwright &amp; MCP, and practical trade-offs between deterministic engineering and SLMs/LLMs.
             </p>
 
