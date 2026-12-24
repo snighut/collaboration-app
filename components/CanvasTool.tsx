@@ -2,7 +2,7 @@ import React, { useState, useRef, useCallback, useReducer, useMemo } from 'react
 import { Stage, Layer, Line, Rect, Text as KonvaText, Group as KonvaGroup, Arrow as KonvaArrow } from 'react-konva';
 import { AssetType, CanvasObject, Connection } from '../types';
 import { COLORS, SVG_ASSETS, ARCHITECTURE_COMPONENTS } from '../constants';
-import { Star, Palette, Trash2, Layers, Network, Server, Database, Cloud, Cpu, HardDrive, Globe, Smartphone, Monitor, Shield, Activity, Plus, ChevronDown, ChevronUp, ZoomIn, ZoomOut, RotateCcw, GitBranch, ShieldCheck, Scale, DollarSign, FileCode2, ZapOff, X, Boxes, Workflow, Pencil } from 'lucide-react';
+import { Star, Palette, Trash2, Layers, Network, Server, Database, Cloud, Cpu, HardDrive, Globe, Smartphone, Monitor, Shield, Activity, Plus, ChevronDown, ChevronUp, ZoomIn, ZoomOut, RotateCcw, GitBranch, Scale, DollarSign, FileCode2, ZapOff, X, Boxes, Workflow, Pencil } from 'lucide-react';
 import { useAuth } from './AuthProvider';
 import AuthProviders from './AuthProviders';
 import { toast } from 'sonner';
@@ -17,7 +17,6 @@ import type { NodeRuntimeSpec } from '../lib/nodeInspector';
 import {
   DEFAULT_PRICING_CATALOG,
   extractCanvasFlows,
-  lintArchitecture,
   estimateArchitectureCost,
   simulateNodeOutage,
   extractArchitectureADRs,
@@ -155,10 +154,6 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, onAcce
   const pricingProfile: PricingProfileId = useMemo(
     () => resolvePricingProfile(canvasState.context?.pricingProfile, pricingCatalog).id,
     [canvasState.context?.pricingProfile, pricingCatalog],
-  );
-  const healthReport = useMemo(
-    () => lintArchitecture(canvasState.objects, canvasState.connections),
-    [canvasState.objects, canvasState.connections],
   );
   const costEstimate = useMemo(
     () =>
@@ -2052,26 +2047,6 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, onAcce
               <span>{forceLinePattern === 'orthogonal' ? 'Ortho Bus' : forceLinePattern === 'curved' ? 'Curved' : 'Routing'}</span>
             </button>
 
-            {/* Well-Architected Health Score */}
-            <button
-              type="button"
-              onClick={() => {
-                setInspectedNodeName(null);
-                setFlowDraft(null);
-                setEditingFlowName(null);
-                setReviewDrawerTab((t) => (t === 'health' ? null : 'health'));
-              }}
-              className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg font-semibold transition-colors ${
-                healthReport.score >= 85
-                  ? 'text-emerald-700 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-950/50 hover:bg-emerald-100 dark:hover:bg-emerald-900/50'
-                  : 'text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/50 hover:bg-amber-100 dark:hover:bg-amber-900/50'
-              }`}
-              title="Open Well-Architected Linter"
-            >
-              <ShieldCheck size={13} />
-              <span>{healthReport.score}/100</span>
-            </button>
-
             {/* ADRs */}
             <button
               type="button"
@@ -2509,7 +2484,6 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, onAcce
                 active={activeName === obj.name}
                 isGrayedOut={isOverlappedByHigher(obj.name, obj)}
                 dimmed={Boolean(flowNodeSet && !flowNodeSet.has(obj.name))}
-                lintSeverity={healthReport.nodeSeverities[obj.name]}
                 outageStatus={outageSim?.statuses[obj.name]}
                 onSelect={() => {
                   if (flowDraft && isArchNode(obj)) {
@@ -2748,7 +2722,6 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, onAcce
             objects={canvasState.objects}
             connections={canvasState.connections}
             designGroups={canvasState.designGroups || []}
-            health={healthReport}
             cost={costEstimate}
             adrs={adrs}
             pricingProfile={pricingProfile}
