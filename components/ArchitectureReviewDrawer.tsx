@@ -339,7 +339,7 @@ const ArchitectureReviewDrawer: React.FC<ArchitectureReviewDrawerProps> = ({
             <div className="flex items-center justify-between gap-2">
               <p className="text-[11px] text-gray-600 dark:text-gray-400">
                 {readOnly
-                  ? 'Architecture Decision Records for this design (read-only).'
+                  ? 'Architecture Decision Records'
                   : 'Create, edit, or delete ADRs (persisted on canvas Save).'}
               </p>
               {!readOnly && !adrForm && (
