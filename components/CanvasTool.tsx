@@ -189,7 +189,7 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, onAcce
   const [designGroupsExpanded, setDesignGroupsExpanded] = useState(false);
   const [mobilePanelExpanded, setMobilePanelExpanded] = useState(false);
   const LEFT_PANEL_MIN = 220;
-  const LEFT_PANEL_MAX = 440;
+  const LEFT_PANEL_MAX = 480;
   const LEFT_PANEL_DEFAULT = 300;
   const [desktopPanelWidth, setDesktopPanelWidth] = useState<number>(LEFT_PANEL_DEFAULT);
   const [desktopPanelCollapsed, setDesktopPanelCollapsed] = useState<boolean>(false);
@@ -1358,27 +1358,36 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, onAcce
       {/* Left Panel: Architecture Components (resizable & collapsible on desktop, accordion on mobile) */}
       <aside
         data-testid="left-tool-panel"
-        style={{ '--left-panel-width': `${desktopPanelCollapsed ? 0 : desktopPanelWidth}px` } as React.CSSProperties}
+        style={
+          {
+            '--left-panel-width': `${desktopPanelCollapsed ? 0 : desktopPanelWidth}px`,
+            '--left-panel-content-width': `${desktopPanelWidth}px`,
+          } as React.CSSProperties
+        }
         className={`w-full md:w-[var(--left-panel-width)] md:shrink-0 ${mobilePanelExpanded ? 'h-[40%]' : 'h-auto'} md:h-full bg-gray-50 dark:bg-neutral-800 ${
-          desktopPanelCollapsed ? 'md:border-r-0 md:overflow-hidden' : 'border-r border-gray-200 dark:border-neutral-700'
-        } flex flex-col ${isResizingLeftPanel ? 'transition-none' : 'transition-all duration-200'}`}
+          desktopPanelCollapsed ? 'md:border-r-0' : 'border-r border-gray-200 dark:border-neutral-700'
+        } flex flex-col md:overflow-hidden ${isResizingLeftPanel ? 'transition-none' : 'transition-[width] duration-200 ease-out'}`}
       >
-        {/* Desktop Panel Header with Collapse Toggle */}
-        {!desktopPanelCollapsed && (
-          <div className="hidden md:flex items-center justify-between px-4 py-2 border-b border-gray-200 dark:border-neutral-700 bg-gray-100/70 dark:bg-neutral-800/90 shrink-0">
-            <span className="text-[11px] font-bold tracking-wider text-gray-500 dark:text-gray-400">TOOL PANEL</span>
-            <button
-              type="button"
-              data-testid="collapse-tool-panel-button"
-              onClick={toggleDesktopPanelCollapsed}
-              title="Collapse tool panel"
-              aria-label="Collapse tool panel"
-              className="p-1 rounded-md text-gray-500 hover:text-gray-800 dark:text-gray-400 dark:hover:text-gray-100 hover:bg-gray-200/70 dark:hover:bg-neutral-700 transition-colors"
-            >
-              <PanelLeftClose size={15} />
-            </button>
-          </div>
-        )}
+        {/* Desktop Panel Header with Collapse Toggle (fixed content width so collapse slides without squishing) */}
+        <div
+          aria-hidden={desktopPanelCollapsed}
+          className={`hidden md:flex items-center justify-between px-4 py-2 border-b border-gray-200 dark:border-neutral-700 bg-gray-100/70 dark:bg-neutral-800/90 shrink-0 md:w-[var(--left-panel-content-width)] ${
+            desktopPanelCollapsed ? 'pointer-events-none' : ''
+          }`}
+        >
+          <span className="text-[11px] font-bold tracking-wider text-gray-500 dark:text-gray-400 whitespace-nowrap">TOOL PANEL</span>
+          <button
+            type="button"
+            tabIndex={desktopPanelCollapsed ? -1 : 0}
+            data-testid="collapse-tool-panel-button"
+            onClick={toggleDesktopPanelCollapsed}
+            title="Collapse tool panel"
+            aria-label="Collapse tool panel"
+            className="p-1 rounded-md text-gray-500 hover:text-gray-800 dark:text-gray-400 dark:hover:text-gray-100 hover:bg-gray-200/70 dark:hover:bg-neutral-700 transition-colors"
+          >
+            <PanelLeftClose size={15} />
+          </button>
+        </div>
         {/* Mobile Toolbar: panel toggle + Save */}
         <div className="md:hidden flex items-center justify-between gap-3 w-full px-3 py-2 border-b border-gray-200 dark:border-neutral-700 bg-gray-100 dark:bg-neutral-700">
           <button
@@ -1411,8 +1420,13 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, onAcce
           </button>
         </div>
         
-        {/* Collapsible Content */}
-        <div className={`${mobilePanelExpanded ? 'flex' : 'hidden'} md:flex flex-col gap-6 p-6 overflow-y-auto custom-scrollbar flex-1`}>
+        {/* Collapsible Content (fixed inner width on desktop so collapse slides cleanly without squishing items) */}
+        <div
+          aria-hidden={desktopPanelCollapsed || undefined}
+          className={`${mobilePanelExpanded ? 'flex' : 'hidden'} md:flex flex-col gap-6 p-4 md:w-[var(--left-panel-content-width)] overflow-y-auto custom-scrollbar flex-1 ${
+            desktopPanelCollapsed ? 'md:pointer-events-none' : ''
+          }`}
+        >
         {/* DESIGN GROUPS Section */}
         <div>
           <h4 className="text-xs font-bold text-gray-500 dark:text-gray-400 mb-3 flex items-center gap-2">
@@ -1473,178 +1487,41 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, onAcce
           <h4 className="text-xs font-bold text-gray-500 dark:text-gray-400 mb-3 flex items-center gap-2">
             <Server size={14} /> ARCHITECTURE ITEMS
           </h4>
-          <div className="grid grid-cols-3 gap-2">
-            <button 
-              onClick={() => addObject('api-gateway')}
-              className="flex flex-col items-center justify-center p-3 bg-white dark:bg-neutral-700 border border-gray-200 dark:border-neutral-600 rounded-lg hover:bg-red-50 dark:hover:bg-red-900/20 hover:border-red-400 transition-all text-gray-900 dark:text-gray-100 relative group"
-            >
-              <svg viewBox="0 0 24 24" className="w-6 h-6 mb-1" fill="none" stroke={ARCHITECTURE_COMPONENTS['api-gateway'].color} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                <path d={ARCHITECTURE_COMPONENTS['api-gateway'].iconPath} />
-              </svg>
-              <span className="text-[8px] font-semibold text-center leading-tight">API GATEWAY</span>
-            </button>
-            <button 
-              onClick={() => addObject('microservice')}
-              className="flex flex-col items-center justify-center p-3 bg-white dark:bg-neutral-700 border border-gray-200 dark:border-neutral-600 rounded-lg hover:bg-teal-50 dark:hover:bg-teal-900/20 hover:border-teal-400 transition-all text-gray-900 dark:text-gray-100"
-            >
-              <svg viewBox="0 0 24 24" className="w-6 h-6 mb-1" fill="none" stroke={ARCHITECTURE_COMPONENTS['microservice'].color} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                <path d={ARCHITECTURE_COMPONENTS['microservice'].iconPath} />
-              </svg>
-              <span className="text-[8px] font-semibold text-center leading-tight">SERVICE</span>
-            </button>
-            <button 
-              onClick={() => addObject('database')}
-              className="flex flex-col items-center justify-center p-3 bg-white dark:bg-neutral-700 border border-gray-200 dark:border-neutral-600 rounded-lg hover:bg-blue-50 dark:hover:bg-blue-900/20 hover:border-blue-400 transition-all text-gray-900 dark:text-gray-100"
-            >
-              <svg viewBox="0 0 24 24" className="w-6 h-6 mb-1" fill="none" stroke={ARCHITECTURE_COMPONENTS['database'].color} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                <path d={ARCHITECTURE_COMPONENTS['database'].iconPath} />
-              </svg>
-              <span className="text-[8px] font-semibold text-center leading-tight">DATABASE</span>
-            </button>
-            <button 
-              onClick={() => addObject('cache')}
-              className="flex flex-col items-center justify-center p-3 bg-white dark:bg-neutral-700 border border-gray-200 dark:border-neutral-600 rounded-lg hover:bg-yellow-50 dark:hover:bg-yellow-900/20 hover:border-yellow-400 transition-all text-gray-900 dark:text-gray-100"
-            >
-              <svg viewBox="0 0 24 24" className="w-6 h-6 mb-1" fill="none" stroke={ARCHITECTURE_COMPONENTS['cache'].color} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                <path d={ARCHITECTURE_COMPONENTS['cache'].iconPath} />
-              </svg>
-              <span className="text-[8px] font-semibold text-center leading-tight">CACHE</span>
-            </button>
-            <button 
-              onClick={() => addObject('message-queue')}
-              className="flex flex-col items-center justify-center p-3 bg-white dark:bg-neutral-700 border border-gray-200 dark:border-neutral-600 rounded-lg hover:bg-green-50 dark:hover:bg-green-900/20 hover:border-green-400 transition-all text-gray-900 dark:text-gray-100"
-            >
-              <svg viewBox="0 0 24 24" className="w-6 h-6 mb-1" fill="none" stroke={ARCHITECTURE_COMPONENTS['message-queue'].color} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                <path d={ARCHITECTURE_COMPONENTS['message-queue'].iconPath} />
-              </svg>
-              <span className="text-[8px] font-semibold text-center leading-tight">QUEUE</span>
-            </button>
-            <button 
-              onClick={() => addObject('load-balancer')}
-              className="flex flex-col items-center justify-center p-3 bg-white dark:bg-neutral-700 border border-gray-200 dark:border-neutral-600 rounded-lg hover:bg-purple-50 dark:hover:bg-purple-900/20 hover:border-purple-400 transition-all text-gray-900 dark:text-gray-100"
-            >
-              <svg viewBox="0 0 24 24" className="w-6 h-6 mb-1" fill="none" stroke={ARCHITECTURE_COMPONENTS['load-balancer'].color} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                <path d={ARCHITECTURE_COMPONENTS['load-balancer'].iconPath} />
-              </svg>
-              <span className="text-[8px] font-semibold text-center leading-tight">LB</span>
-            </button>
-            <button 
-              onClick={() => addObject('storage')}
-              className="flex flex-col items-center justify-center p-3 bg-white dark:bg-neutral-700 border border-gray-200 dark:border-neutral-600 rounded-lg hover:bg-pink-50 dark:hover:bg-pink-900/20 hover:border-pink-400 transition-all text-gray-900 dark:text-gray-100"
-            >
-              <svg viewBox="0 0 24 24" className="w-6 h-6 mb-1" fill="none" stroke={ARCHITECTURE_COMPONENTS['storage'].color} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                <path d={ARCHITECTURE_COMPONENTS['storage'].iconPath} />
-              </svg>
-              <span className="text-[8px] font-semibold text-center leading-tight">STORAGE</span>
-            </button>
-            <button 
-              onClick={() => addObject('cdn')}
-              className="flex flex-col items-center justify-center p-3 bg-white dark:bg-neutral-700 border border-gray-200 dark:border-neutral-600 rounded-lg hover:bg-red-50 dark:hover:bg-red-900/20 hover:border-red-400 transition-all text-gray-900 dark:text-gray-100"
-            >
-              <svg viewBox="0 0 24 24" className="w-6 h-6 mb-1" fill="none" stroke={ARCHITECTURE_COMPONENTS['cdn'].color} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                <path d={ARCHITECTURE_COMPONENTS['cdn'].iconPath} />
-              </svg>
-              <span className="text-[8px] font-semibold text-center leading-tight">CDN</span>
-            </button>
-            <button 
-              onClick={() => addObject('lambda')}
-              className="flex flex-col items-center justify-center p-3 bg-white dark:bg-neutral-700 border border-gray-200 dark:border-neutral-600 rounded-lg hover:bg-orange-50 dark:hover:bg-orange-900/20 hover:border-orange-400 transition-all text-gray-900 dark:text-gray-100"
-            >
-              <svg viewBox="0 0 24 24" className="w-6 h-6 mb-1" fill="none" stroke={ARCHITECTURE_COMPONENTS['lambda'].color} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                <path d={ARCHITECTURE_COMPONENTS['lambda'].iconPath} />
-              </svg>
-              <span className="text-[8px] font-semibold text-center leading-tight">LAMBDA</span>
-            </button>
-            <button 
-              onClick={() => addObject('container')}
-              className="flex flex-col items-center justify-center p-3 bg-white dark:bg-neutral-700 border border-gray-200 dark:border-neutral-600 rounded-lg hover:bg-blue-50 dark:hover:bg-blue-900/20 hover:border-blue-400 transition-all text-gray-900 dark:text-gray-100"
-            >
-              <svg viewBox="0 0 24 24" className="w-6 h-6 mb-1" fill="none" stroke={ARCHITECTURE_COMPONENTS['container'].color} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                <path d={ARCHITECTURE_COMPONENTS['container'].iconPath} />
-              </svg>
-              <span className="text-[8px] font-semibold text-center leading-tight">CONTAINER</span>
-            </button>
-            <button 
-              onClick={() => addObject('kubernetes')}
-              className="flex flex-col items-center justify-center p-3 bg-white dark:bg-neutral-700 border border-gray-200 dark:border-neutral-600 rounded-lg hover:bg-blue-50 dark:hover:bg-blue-900/20 hover:border-blue-400 transition-all text-gray-900 dark:text-gray-100"
-            >
-              <svg viewBox="0 0 24 24" className="w-6 h-6 mb-1" fill="none" stroke={ARCHITECTURE_COMPONENTS['kubernetes'].color} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                <path d={ARCHITECTURE_COMPONENTS['kubernetes'].iconPath} />
-              </svg>
-              <span className="text-[8px] font-semibold text-center leading-tight">K8S</span>
-            </button>
-            <button 
-              onClick={() => addObject('cloud')}
-              className="flex flex-col items-center justify-center p-3 bg-white dark:bg-neutral-700 border border-gray-200 dark:border-neutral-600 rounded-lg hover:bg-teal-50 dark:hover:bg-teal-900/20 hover:border-teal-400 transition-all text-gray-900 dark:text-gray-100"
-            >
-              <svg viewBox="0 0 24 24" className="w-6 h-6 mb-1" fill="none" stroke={ARCHITECTURE_COMPONENTS['cloud'].color} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                <path d={ARCHITECTURE_COMPONENTS['cloud'].iconPath} />
-              </svg>
-              <span className="text-[8px] font-semibold text-center leading-tight">CLOUD</span>
-            </button>
-            <button 
-              onClick={() => addObject('server')}
-              className="flex flex-col items-center justify-center p-3 bg-white dark:bg-neutral-700 border border-gray-200 dark:border-neutral-600 rounded-lg hover:bg-gray-50 dark:hover:bg-gray-600 transition-all text-gray-900 dark:text-gray-100"
-            >
-              <svg viewBox="0 0 24 24" className="w-6 h-6 mb-1" fill="none" stroke={ARCHITECTURE_COMPONENTS['server'].color} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                <path d={ARCHITECTURE_COMPONENTS['server'].iconPath} />
-              </svg>
-              <span className="text-[8px] font-semibold text-center leading-tight">SERVER</span>
-            </button>
-            <button 
-              onClick={() => addObject('user')}
-              className="flex flex-col items-center justify-center p-3 bg-white dark:bg-neutral-700 border border-gray-200 dark:border-neutral-600 rounded-lg hover:bg-gray-50 dark:hover:bg-gray-600 transition-all text-gray-900 dark:text-gray-100"
-            >
-              <svg viewBox="0 0 24 24" className="w-6 h-6 mb-1" fill="none" stroke={ARCHITECTURE_COMPONENTS['user'].color} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                <path d={ARCHITECTURE_COMPONENTS['user'].iconPath} />
-              </svg>
-              <span className="text-[8px] font-semibold text-center leading-tight">USER</span>
-            </button>
-            <button 
-              onClick={() => addObject('mobile-app')}
-              className="flex flex-col items-center justify-center p-3 bg-white dark:bg-neutral-700 border border-gray-200 dark:border-neutral-600 rounded-lg hover:bg-teal-50 dark:hover:bg-teal-900/20 hover:border-teal-400 transition-all text-gray-900 dark:text-gray-100"
-            >
-              <svg viewBox="0 0 24 24" className="w-6 h-6 mb-1" fill="none" stroke={ARCHITECTURE_COMPONENTS['mobile-app'].color} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                <path d={ARCHITECTURE_COMPONENTS['mobile-app'].iconPath} />
-              </svg>
-              <span className="text-[8px] font-semibold text-center leading-tight">MOBILE</span>
-            </button>
-            <button 
-              onClick={() => addObject('web-app')}
-              className="flex flex-col items-center justify-center p-3 bg-white dark:bg-neutral-700 border border-gray-200 dark:border-neutral-600 rounded-lg hover:bg-blue-50 dark:hover:bg-blue-900/20 hover:border-blue-400 transition-all text-gray-900 dark:text-gray-100"
-            >
-              <svg viewBox="0 0 24 24" className="w-6 h-6 mb-1" fill="none" stroke={ARCHITECTURE_COMPONENTS['web-app'].color} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                <path d={ARCHITECTURE_COMPONENTS['web-app'].iconPath} />
-              </svg>
-              <span className="text-[8px] font-semibold text-center leading-tight">WEB APP</span>
-            </button>
-            <button 
-              onClick={() => addObject('firewall')}
-              className="flex flex-col items-center justify-center p-3 bg-white dark:bg-neutral-700 border border-gray-200 dark:border-neutral-600 rounded-lg hover:bg-red-50 dark:hover:bg-red-900/20 hover:border-red-400 transition-all text-gray-900 dark:text-gray-100"
-            >
-              <svg viewBox="0 0 24 24" className="w-6 h-6 mb-1" fill="none" stroke={ARCHITECTURE_COMPONENTS['firewall'].color} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                <path d={ARCHITECTURE_COMPONENTS['firewall'].iconPath} />
-              </svg>
-              <span className="text-[8px] font-semibold text-center leading-tight">FIREWALL</span>
-            </button>
-            <button 
-              onClick={() => addObject('monitor')}
-              className="flex flex-col items-center justify-center p-3 bg-white dark:bg-neutral-700 border border-gray-200 dark:border-neutral-600 rounded-lg hover:bg-orange-50 dark:hover:bg-orange-900/20 hover:border-orange-400 transition-all text-gray-900 dark:text-gray-100"
-            >
-              <svg viewBox="0 0 24 24" className="w-6 h-6 mb-1" fill="none" stroke={ARCHITECTURE_COMPONENTS['monitor'].color} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                <path d={ARCHITECTURE_COMPONENTS['monitor'].iconPath} />
-              </svg>
-              <span className="text-[8px] font-semibold text-center leading-tight">MONITOR</span>
-            </button>
-            <button 
-              onClick={() => addObject('text-box')}
-              className="flex flex-col items-center justify-center p-3 bg-white dark:bg-neutral-700 border border-gray-200 dark:border-neutral-600 rounded-lg hover:bg-gray-50 dark:hover:bg-gray-900/20 hover:border-gray-400 transition-all text-gray-900 dark:text-gray-100"
-            >
-              <svg viewBox="0 0 24 24" className="w-6 h-6 mb-1" fill="none" stroke={ARCHITECTURE_COMPONENTS['text-box'].color} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                <path d={ARCHITECTURE_COMPONENTS['text-box'].iconPath} />
-              </svg>
-              <span className="text-[8px] font-semibold text-center leading-tight">TEXT</span>
-            </button>
+          <div className="grid grid-cols-[repeat(auto-fill,76px)] gap-2">
+            {(
+              [
+                ['api-gateway', 'API GATEWAY', 'hover:bg-red-50 dark:hover:bg-red-900/20 hover:border-red-400 relative group'],
+                ['microservice', 'SERVICE', 'hover:bg-teal-50 dark:hover:bg-teal-900/20 hover:border-teal-400'],
+                ['database', 'DATABASE', 'hover:bg-blue-50 dark:hover:bg-blue-900/20 hover:border-blue-400'],
+                ['cache', 'CACHE', 'hover:bg-yellow-50 dark:hover:bg-yellow-900/20 hover:border-yellow-400'],
+                ['message-queue', 'QUEUE', 'hover:bg-green-50 dark:hover:bg-green-900/20 hover:border-green-400'],
+                ['load-balancer', 'LB', 'hover:bg-purple-50 dark:hover:bg-purple-900/20 hover:border-purple-400'],
+                ['storage', 'STORAGE', 'hover:bg-pink-50 dark:hover:bg-pink-900/20 hover:border-pink-400'],
+                ['cdn', 'CDN', 'hover:bg-red-50 dark:hover:bg-red-900/20 hover:border-red-400'],
+                ['lambda', 'LAMBDA', 'hover:bg-orange-50 dark:hover:bg-orange-900/20 hover:border-orange-400'],
+                ['container', 'CONTAINER', 'hover:bg-blue-50 dark:hover:bg-blue-900/20 hover:border-blue-400'],
+                ['kubernetes', 'K8S', 'hover:bg-blue-50 dark:hover:bg-blue-900/20 hover:border-blue-400'],
+                ['cloud', 'CLOUD', 'hover:bg-teal-50 dark:hover:bg-teal-900/20 hover:border-teal-400'],
+                ['server', 'SERVER', 'hover:bg-gray-50 dark:hover:bg-gray-600'],
+                ['user', 'USER', 'hover:bg-gray-50 dark:hover:bg-gray-600'],
+                ['mobile-app', 'MOBILE', 'hover:bg-teal-50 dark:hover:bg-teal-900/20 hover:border-teal-400'],
+                ['web-app', 'WEB APP', 'hover:bg-blue-50 dark:hover:bg-blue-900/20 hover:border-blue-400'],
+                ['firewall', 'FIREWALL', 'hover:bg-red-50 dark:hover:bg-red-900/20 hover:border-red-400'],
+                ['monitor', 'MONITOR', 'hover:bg-orange-50 dark:hover:bg-orange-900/20 hover:border-orange-400'],
+                ['text-box', 'TEXT', 'hover:bg-gray-50 dark:hover:bg-gray-900/20 hover:border-gray-400'],
+              ] as const
+            ).map(([type, label, hoverCls]) => (
+              <button
+                key={type}
+                onClick={() => addObject(type)}
+                className={`w-[76px] h-[68px] flex flex-col items-center justify-center p-2 bg-white dark:bg-neutral-700 border border-gray-200 dark:border-neutral-600 rounded-lg transition-colors text-gray-900 dark:text-gray-100 ${hoverCls}`}
+              >
+                <svg viewBox="0 0 24 24" className="w-6 h-6 mb-1 shrink-0" fill="none" stroke={ARCHITECTURE_COMPONENTS[type].color} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <path d={ARCHITECTURE_COMPONENTS[type].iconPath} />
+                </svg>
+                <span className="text-[8px] font-semibold text-center leading-tight">{label}</span>
+              </button>
+            ))}
           </div>
         </div>
 
@@ -1652,7 +1529,7 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, onAcce
           <h4 className="text-xs font-bold text-gray-500 dark:text-gray-400 mb-3 flex items-center gap-2">
             <Server size={14} /> AI &amp; INFERENCE
           </h4>
-          <div className="grid grid-cols-3 gap-2">
+          <div className="grid grid-cols-[repeat(auto-fill,76px)] gap-2">
             {(
               [
                 ['llm', 'LLM'],
@@ -1670,9 +1547,9 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, onAcce
               <button
                 key={type}
                 onClick={() => addObject(type)}
-                className="flex flex-col items-center justify-center p-3 bg-white dark:bg-neutral-700 border border-gray-200 dark:border-neutral-600 rounded-lg hover:bg-purple-50 dark:hover:bg-purple-900/20 hover:border-purple-400 transition-all text-gray-900 dark:text-gray-100"
+                className="w-[76px] h-[68px] flex flex-col items-center justify-center p-2 bg-white dark:bg-neutral-700 border border-gray-200 dark:border-neutral-600 rounded-lg hover:bg-purple-50 dark:hover:bg-purple-900/20 hover:border-purple-400 transition-colors text-gray-900 dark:text-gray-100"
               >
-                <svg viewBox="0 0 24 24" className="w-6 h-6 mb-1" fill="none" stroke={ARCHITECTURE_COMPONENTS[type].color} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <svg viewBox="0 0 24 24" className="w-6 h-6 mb-1 shrink-0" fill="none" stroke={ARCHITECTURE_COMPONENTS[type].color} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                   <path d={ARCHITECTURE_COMPONENTS[type].iconPath} />
                 </svg>
                 <span className="text-[8px] font-semibold text-center leading-tight">{label}</span>
@@ -1687,7 +1564,7 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, onAcce
           </h4>
                     
           {/* Line Pattern Selector */}
-          <div className="mt-3 p-3 bg-neutral-50 dark:bg-neutral-800 rounded-lg border border-neutral-200 dark:border-neutral-600">
+          <div className="mt-3 p-2.5 bg-neutral-50 dark:bg-neutral-800 rounded-lg border border-neutral-200 dark:border-neutral-600">
             <div className="flex items-center gap-2 mb-3">
               <svg className="w-4 h-4 text-neutral-600 dark:text-neutral-300" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
                 <path d="M3 12 Q 8 6, 13 12 T 21 12" strokeLinecap="round"/>
@@ -1696,17 +1573,17 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, onAcce
                 Line Pattern
               </h5>
             </div>
-            <div className="grid grid-cols-4 gap-2">
+            <div className="grid grid-cols-[repeat(auto-fill,52px)] gap-1.5">
               <button
                 onClick={() => setSelectedLinePattern('straight')}
-                className={`flex flex-col items-center justify-center py-3 px-2 rounded-lg border-2 transition-all transform ${
+                className={`w-[52px] h-[56px] flex flex-col items-center justify-center py-2 px-1 rounded-lg border-2 transition-colors ${
                   selectedLinePattern === 'straight'
                     ? 'bg-neutral-700 dark:bg-neutral-600 border-neutral-700 dark:border-neutral-400 shadow-sm ring-2 ring-neutral-300 dark:ring-neutral-500'
                     : 'bg-white dark:bg-neutral-700 border-gray-300 dark:border-neutral-500 hover:bg-neutral-100 dark:hover:bg-neutral-600'
                 }`}
                 title="Straight Line"
               >
-                <svg width="28" height="28" viewBox="0 0 24 24" className={selectedLinePattern === 'straight' ? 'text-white' : 'text-gray-700 dark:text-gray-300'}>
+                <svg width="24" height="24" viewBox="0 0 24 24" className={selectedLinePattern === 'straight' ? 'text-white' : 'text-gray-700 dark:text-gray-300'}>
                   <line x1="4" y1="12" x2="20" y2="12" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" />
                 </svg>
                 <span className={`text-[7px] font-bold text-center mt-1 ${selectedLinePattern === 'straight' ? 'text-white' : 'text-gray-600 dark:text-gray-400'}`}>
@@ -1716,14 +1593,14 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, onAcce
               
               <button
                 onClick={() => setSelectedLinePattern('orthogonal')}
-                className={`flex flex-col items-center justify-center py-3 px-2 rounded-lg border-2 transition-all transform ${
+                className={`w-[52px] h-[56px] flex flex-col items-center justify-center py-2 px-1 rounded-lg border-2 transition-colors ${
                   selectedLinePattern === 'orthogonal'
                     ? 'bg-neutral-700 dark:bg-neutral-600 border-neutral-700 dark:border-neutral-400 shadow-sm ring-2 ring-neutral-300 dark:ring-neutral-500'
                     : 'bg-white dark:bg-neutral-700 border-gray-300 dark:border-neutral-500 hover:bg-neutral-100 dark:hover:bg-neutral-600'
                 }`}
                 title="Orthogonal (Right Angles)"
               >
-                <svg width="28" height="28" viewBox="0 0 24 24" className={selectedLinePattern === 'orthogonal' ? 'text-white' : 'text-gray-700 dark:text-gray-300'}>
+                <svg width="24" height="24" viewBox="0 0 24 24" className={selectedLinePattern === 'orthogonal' ? 'text-white' : 'text-gray-700 dark:text-gray-300'}>
                   <path d="M 4 12 L 10 12 L 10 6 L 20 6" stroke="currentColor" strokeWidth="2.5" fill="none" strokeLinecap="round" strokeLinejoin="round" />
                 </svg>
                 <span className={`text-[7px] font-bold text-center mt-1 ${selectedLinePattern === 'orthogonal' ? 'text-white' : 'text-gray-600 dark:text-gray-400'}`}>
@@ -1733,14 +1610,14 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, onAcce
               
               <button
                 onClick={() => setSelectedLinePattern('curved')}
-                className={`flex flex-col items-center justify-center py-3 px-2 rounded-lg border-2 transition-all transform ${
+                className={`w-[52px] h-[56px] flex flex-col items-center justify-center py-2 px-1 rounded-lg border-2 transition-colors ${
                   selectedLinePattern === 'curved'
                     ? 'bg-neutral-700 dark:bg-neutral-600 border-neutral-700 dark:border-neutral-400 shadow-sm ring-2 ring-neutral-300 dark:ring-neutral-500'
                     : 'bg-white dark:bg-neutral-700 border-gray-300 dark:border-neutral-500 hover:bg-neutral-100 dark:hover:bg-neutral-600'
                 }`}
                 title="Curved (Smooth Bezier)"
               >
-                <svg width="28" height="28" viewBox="0 0 24 24" className={selectedLinePattern === 'curved' ? 'text-white' : 'text-gray-700 dark:text-gray-300'}>
+                <svg width="24" height="24" viewBox="0 0 24 24" className={selectedLinePattern === 'curved' ? 'text-white' : 'text-gray-700 dark:text-gray-300'}>
                   <path d="M 4 12 Q 12 6, 20 12" stroke="currentColor" strokeWidth="2.5" fill="none" strokeLinecap="round" />
                 </svg>
                 <span className={`text-[7px] font-bold text-center mt-1 ${selectedLinePattern === 'curved' ? 'text-white' : 'text-gray-600 dark:text-gray-400'}`}>
@@ -1750,14 +1627,14 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, onAcce
               
               <button
                 onClick={() => setSelectedLinePattern('stepped')}
-                className={`flex flex-col items-center justify-center py-3 px-2 rounded-lg border-2 transition-all transform ${
+                className={`w-[52px] h-[56px] flex flex-col items-center justify-center py-2 px-1 rounded-lg border-2 transition-colors ${
                   selectedLinePattern === 'stepped'
                     ? 'bg-neutral-700 dark:bg-neutral-600 border-neutral-700 dark:border-neutral-400 shadow-sm ring-2 ring-neutral-300 dark:ring-neutral-500'
                     : 'bg-white dark:bg-neutral-700 border-gray-300 dark:border-neutral-500 hover:bg-neutral-100 dark:hover:bg-neutral-600'
                 }`}
                 title="Stepped (Staircase)"
               >
-                <svg width="28" height="28" viewBox="0 0 24 24" className={selectedLinePattern === 'stepped' ? 'text-white' : 'text-gray-700 dark:text-gray-300'}>
+                <svg width="24" height="24" viewBox="0 0 24 24" className={selectedLinePattern === 'stepped' ? 'text-white' : 'text-gray-700 dark:text-gray-300'}>
                   <path d="M 4 12 L 8 12 L 8 8 L 12 8 L 12 12 L 16 12 L 16 8 L 20 8" stroke="currentColor" strokeWidth="2.5" fill="none" strokeLinecap="round" strokeLinejoin="round" />
                 </svg>
                 <span className={`text-[7px] font-bold text-center mt-1 ${selectedLinePattern === 'stepped' ? 'text-white' : 'text-gray-600 dark:text-gray-400'}`}>
@@ -1767,18 +1644,18 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, onAcce
             </div>
           </div>
           
-          <div className="space-y-2">
+          <div className="space-y-2 mt-2">
             {Object.entries(getConnectionTypesByCategory()).map(([category, types]) => (
               <div key={category} className="space-y-1">
                 <div className="text-[9px] font-semibold text-gray-400 dark:text-gray-500 uppercase tracking-wider px-1">
                   {category}
                 </div>
-                <div className="grid grid-cols-3 gap-1">
+                <div className="grid grid-cols-[repeat(auto-fill,76px)] gap-1.5">
                   {types.map((typeDef) => (
                     <button
                       key={typeDef.type}
                       onClick={() => setSelectedConnectionType(typeDef.type)}
-                      className={`flex flex-col items-center justify-center py-2 px-1 rounded border transition-all ${
+                      className={`w-[76px] h-[52px] flex flex-col items-center justify-center py-1.5 px-1 rounded border transition-colors ${
                         selectedConnectionType === typeDef.type
                           ? 'bg-blue-100 dark:bg-blue-900/40 border-blue-500 dark:border-blue-600 text-blue-700 dark:text-blue-400'
                           : 'bg-white dark:bg-neutral-700 border-gray-200 dark:border-neutral-600 hover:bg-gray-50 dark:hover:bg-neutral-600 text-gray-700 dark:text-gray-300'
@@ -1829,12 +1706,12 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, onAcce
           <h4 className="text-xs font-bold text-gray-500 dark:text-gray-400 mb-3 flex items-center gap-2">
             <Star size={14} /> ICONS
           </h4>
-          <div className="grid grid-cols-4 gap-2">
+          <div className="flex flex-wrap gap-2">
             {SVG_ASSETS.map((svg) => (
               <button 
                 key={svg.name}
                 onClick={() => addObject('svg', svg.path)}
-                className="p-2 bg-white dark:bg-neutral-700 border border-gray-200 dark:border-neutral-600 rounded-lg hover:bg-gray-50 dark:hover:bg-neutral-600 flex items-center justify-center"
+                className="w-11 h-11 bg-white dark:bg-neutral-700 border border-gray-200 dark:border-neutral-600 rounded-lg hover:bg-gray-50 dark:hover:bg-neutral-600 flex items-center justify-center transition-colors"
               >
                 <svg viewBox="0 0 24 24" className="w-5 h-5 fill-current text-gray-600 dark:text-gray-300">
                   <path d={svg.path} />
@@ -1848,7 +1725,7 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, onAcce
           <h4 className="text-xs font-bold text-gray-500 dark:text-gray-400 mb-3 flex items-center gap-2">
             <Palette size={14} /> COLORS
           </h4>
-          <div className="grid grid-cols-4 gap-2">
+          <div className="flex flex-wrap gap-2.5">
             {COLORS.map((color) => (
               <button 
                 key={color}
