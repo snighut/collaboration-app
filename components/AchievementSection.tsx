@@ -25,15 +25,15 @@ const AchievementSection: React.FC<AchievementSectionProps> = ({ year, achieveme
               className="rounded-2xl border border-neutral-200/90 dark:border-neutral-800 bg-white dark:bg-neutral-900/60 p-6 transition-colors duration-200 hover:border-neutral-300 dark:hover:border-neutral-700"
             >
               <div className="flex items-start gap-4">
-                <div className="mt-0.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-neutral-200 dark:border-neutral-700/80 bg-neutral-50 dark:bg-neutral-800/90 p-1.5">
+                <div className="mt-0.5 flex h-12 w-12 sm:h-14 sm:w-14 shrink-0 items-center justify-center rounded-xl border border-neutral-200 dark:border-neutral-700/80 bg-neutral-50 dark:bg-neutral-800/90 p-1.5">
                   {achievement.logoUrl ? (
                     <img
                       src={achievement.logoUrl}
                       alt={achievement.organization ? `${achievement.organization} logo` : 'Organization logo'}
-                      className="h-full w-full rounded-md object-contain"
+                      className="h-full w-full rounded-lg object-contain"
                     />
                   ) : (
-                    <Server size={18} className="text-neutral-500 dark:text-neutral-400" aria-hidden="true" />
+                    <Server size={22} className="text-neutral-500 dark:text-neutral-400" aria-hidden="true" />
                   )}
                 </div>
 
