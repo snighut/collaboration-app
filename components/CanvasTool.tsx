@@ -1148,16 +1148,20 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, onAcce
     }
     const contentWidth = Math.max(1, maxX - minX);
     const contentHeight = Math.max(1, maxY - minY);
-    const pad = 72;
-    const availW = Math.max(200, stageDimensions.width - pad * 2);
-    const availH = Math.max(200, stageDimensions.height - pad * 2);
+    const padX = 56;
+    const topPad = 84;
+    const bottomPad = 48;
+    const availW = Math.max(200, stageDimensions.width - padX * 2);
+    const availH = Math.max(200, stageDimensions.height - topPad - bottomPad);
     const fitScale = Math.max(
       SCALE_MIN,
       Math.min(1, Math.min(availW / contentWidth, availH / contentHeight)),
     );
     const nextScale = Math.min(SCALE_MAX, fitScale + SCALE_STEP * 2);
-    const nextX = (stageDimensions.width - contentWidth * nextScale) / 2 - minX * nextScale;
-    const nextY = (stageDimensions.height - contentHeight * nextScale) / 2 - minY * nextScale;
+    const centeredX = (stageDimensions.width - contentWidth * nextScale) / 2 - minX * nextScale;
+    const centeredY = topPad + (availH - contentHeight * nextScale) / 2 - minY * nextScale;
+    const nextX = centeredX;
+    const nextY = Math.max(topPad - minY * nextScale, centeredY);
     setScale(nextScale);
     dispatch({ type: 'UPDATE_STAGE', payload: { x: nextX, y: nextY } });
   }, [canvasState.objects, canvasState.designGroups, stageDimensions.width, stageDimensions.height]);

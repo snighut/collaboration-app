@@ -131,7 +131,8 @@ const resolveRenderAnchors = (
   fromObj: CanvasObject | undefined,
   toObj: CanvasObject | undefined,
   fallbackFromPoint: string,
-  fallbackToPoint: string
+  fallbackToPoint: string,
+  objects: CanvasObject[] = []
 ): { fromPoint: string; toPoint: string } => {
   if (!fromObj || !toObj) {
     return { fromPoint: fallbackFromPoint, toPoint: fallbackToPoint };
@@ -155,6 +156,29 @@ const resolveRenderAnchors = (
 
   const dx = toCenter.x - fromCenter.x;
   const dy = toCenter.y - fromCenter.y;
+
+  // Same-column vertical edge: if another node sits vertically between fromObj and toObj,
+  // bow cleanly around the right side instead of piercing straight through sibling nodes.
+  if (Math.abs(dx) < 55 && Math.abs(dy) > Math.max(fromObj.height, toObj.height) + 60) {
+    const minY = Math.min(fromCenter.y, toCenter.y);
+    const maxY = Math.max(fromCenter.y, toCenter.y);
+    const hasSiblingBetween = objects.some((other) => {
+      if (
+        other.name === fromObj.name ||
+        other.name === toObj.name ||
+        other.type === 'line' ||
+        other.type === 'arrow'
+      ) {
+        return false;
+      }
+      const ocx = other.x + other.width / 2;
+      const ocy = other.y + other.height / 2;
+      return Math.abs(ocx - fromCenter.x) < 70 && ocy > minY + 30 && ocy < maxY - 30;
+    });
+    if (hasSiblingBetween) {
+      return { fromPoint: 'right', toPoint: 'right' };
+    }
+  }
 
   if (Math.abs(dx) > Math.abs(dy)) {
     return dx > 0
@@ -558,7 +582,7 @@ const ConnectionRenderer: React.FC<ConnectionRendererProps> = ({
 
         const fromObj = objects.find(o => o.name === fromName);
         const toObj = objects.find(o => o.name === toName);
-        const resolvedAnchors = resolveRenderAnchors(fromObj, toObj, conn.fromPoint, conn.toPoint);
+        const resolvedAnchors = resolveRenderAnchors(fromObj, toObj, conn.fromPoint, conn.toPoint, objects);
 
         // Determine connection type and get default styles
         const connectionType = (conn.connectionType as ConnectionType) || ConnectionType.DEFAULT;
@@ -1061,6 +1085,14 @@ const ConnectionRenderer: React.FC<ConnectionRendererProps> = ({
               const estHeight = 18;
               let lx = midpoint.x + labelOffset.x;
               let ly = midpoint.y + labelOffset.y;
+              if (
+                resolvedAnchors.fromPoint === 'right' &&
+                resolvedAnchors.toPoint === 'right'
+              ) {
+                const dist = Math.hypot(toPos.x - fromPos.x, toPos.y - fromPos.y);
+                const bow = Math.min(Math.max(dist * 0.2, 18), 48) + Math.min(Math.max(dist * 0.35, 32), 140) * 0.75;
+                lx = Math.max(fromPos.x, toPos.x) + bow;
+              }
 
               // Nudge label away from any node bounding box it would cover
               for (const obj of objects) {
