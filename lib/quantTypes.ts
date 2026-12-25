@@ -1,5 +1,35 @@
 export type ActionLabel = 'STRONG_BUY' | 'ACCUMULATE' | 'WATCH' | 'AVOID' | 'OVEREXTENDED';
 
+export type PredictedDirection =
+  | 'STRONG_UP'
+  | 'LEAN_UP'
+  | 'NEUTRAL'
+  | 'LEAN_DOWN'
+  | 'STRONG_DOWN';
+
+export type RedditSentimentTrend =
+  | 'IMPROVING'
+  | 'STABLE'
+  | 'COOLING'
+  | 'HYPE_EXTREME'
+  | 'NO_DATA';
+
+export interface MovementPrediction {
+  horizon: '20d';
+  predictedDirection: PredictedDirection;
+  expectedMovePct: number;
+  confidencePct: number;
+  quantBaseScore: number;
+  qualitativeBiasPts: number;
+  biasBreakdown: {
+    ceoAndTechPts: number;
+    userThesisPts: number;
+    reddit7dPts: number;
+    intraday6hPts: number;
+  };
+  summary: string;
+}
+
 export type OrderFlowLabel =
   | 'STRONG_INFLOW'
   | 'NET_INFLOW'
@@ -94,6 +124,7 @@ export interface OpportunityScoreResult {
     reddit: PillarScoreDetail;
     userThesis: PillarScoreDetail;
   };
+  prediction?: MovementPrediction;
   rationale: string[];
   riskFlags: string[];
 }
@@ -113,8 +144,14 @@ export interface SignalEvidenceItem {
 export interface TickerQualitativeSummary {
   redditScore: number | null;
   redditDocCount: number;
+  reddit7dScore?: number | null;
+  reddit7dDocCount?: number;
+  redditTrend?: RedditSentimentTrend;
   corporateEventsScore: number | null;
   corporateDocCount: number;
+  executiveTechScore?: number | null;
+  executiveDocCount?: number;
+  newsContrarianDamped?: boolean;
   topReddit: SignalEvidenceItem[];
   topCorporate: SignalEvidenceItem[];
 }
