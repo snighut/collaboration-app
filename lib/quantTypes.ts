@@ -119,6 +119,34 @@ export interface TickerQualitativeSummary {
   topCorporate: SignalEvidenceItem[];
 }
 
+export interface IntradayHorizonForecast {
+  horizonHours: 1 | 4 | 6;
+  direction: 'HIGH_CONVICTION_UP' | 'LEAN_UP' | 'NEUTRAL' | 'LEAN_DOWN' | 'HIGH_CONVICTION_DOWN';
+  expectedMovePct: number;
+  predictedAtrUnits: number;
+  recommendedForTrading: boolean;
+  confidenceTier: 'SNIPER_TOP5' | 'HIGH_TOP10' | 'MODERATE' | 'LOW_EDGE_NOISE';
+  walkForwardProof: {
+    top5AccuracyPct: number;
+    top5ProfitFactor: number;
+    top5AvgNetBps: number;
+    profitableFolds: string;
+  };
+}
+
+export interface IntradayForecastSummary {
+  modelVersion: string;
+  asOfTimestamp: number;
+  hourlyBarsUsed: number;
+  atr14Pct: number;
+  bestHorizonHours: 6 | 4;
+  horizons: {
+    h1: IntradayHorizonForecast;
+    h4: IntradayHorizonForecast;
+    h6: IntradayHorizonForecast;
+  };
+}
+
 export interface TickerOpportunitySnapshot {
   symbol: string;
   provider: string;
@@ -126,6 +154,7 @@ export interface TickerOpportunitySnapshot {
   fetchedAt: number;
   barsCount: number;
   snapshotId?: string | null;
+  policyVersion?: string;
   meta: {
     currency?: string;
     exchangeName?: string;
@@ -146,6 +175,7 @@ export interface TickerOpportunitySnapshot {
     technicals: TechnicalContext;
   };
   orderFlow: OrderFlowSummary;
+  intradayForecast?: IntradayForecastSummary | null;
   activeThesis: ActiveThesisSignal | null;
   qualitative: TickerQualitativeSummary | null;
   scoring: OpportunityScoreResult;
