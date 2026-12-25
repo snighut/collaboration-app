@@ -1,0 +1,164 @@
+export type ActionLabel = 'STRONG_BUY' | 'ACCUMULATE' | 'WATCH' | 'AVOID' | 'OVEREXTENDED';
+
+export type OrderFlowLabel =
+  | 'STRONG_INFLOW'
+  | 'NET_INFLOW'
+  | 'NEUTRAL'
+  | 'NET_OUTFLOW'
+  | 'STRONG_OUTFLOW';
+
+export type OpportunitySortBy = 'score' | 'range52w' | 'inflow' | 'upside' | 'price';
+
+export interface HorizonRangeMetrics {
+  windowLabel: '30d' | '90d' | '52w' | '2y';
+  barsUsed: number;
+  high: number;
+  low: number;
+  rangePosition: number;
+  pctFromHigh: number;
+  pctAboveLow: number;
+  upsideToHighPct: number;
+  downsideToLowPct: number;
+  upsideDownsideRatio: number;
+}
+
+export interface TechnicalContext {
+  sma20: number | null;
+  sma50: number | null;
+  sma200: number | null;
+  priceVsSma20Pct: number | null;
+  priceVsSma50Pct: number | null;
+  priceVsSma200Pct: number | null;
+  sma50Slope20dPct: number | null;
+  rsi14: number | null;
+  atr14Pct: number | null;
+  volatility20d: number | null;
+  momentum5dPct: number | null;
+  momentum20dPct: number | null;
+  momentum60dPct: number | null;
+  relativeStrengthVsBenchmark20dPct: number | null;
+}
+
+export interface WindowOrderFlowMetrics {
+  barsUsed: number;
+  buyDollarFlowUsd: number;
+  sellDollarFlowUsd: number;
+  netInflowUsd: number;
+  buySellRatio: number;
+}
+
+export interface OrderFlowSummary {
+  source: string;
+  cmf20: number | null;
+  mfi14: number | null;
+  rvol20: number | null;
+  vwap20: number | null;
+  vwapGapPct: number | null;
+  flow5d: WindowOrderFlowMetrics;
+  flow20d: WindowOrderFlowMetrics;
+  intradayFlow: WindowOrderFlowMetrics | null;
+  largeOrderNetInflowUsd: number | null;
+  accumulationDivergence: boolean;
+  flowLabel: OrderFlowLabel;
+}
+
+export interface ActiveThesisSignal {
+  thesisId: string;
+  symbol: string;
+  direction: 'BULLISH' | 'NEUTRAL' | 'BEARISH';
+  conviction: number;
+  productGrowthScore: number;
+  normalizedScore: number;
+  targetPrice: number | null;
+  expiresAt: string | null;
+  thesisNotes: string;
+  keyCatalysts: string[];
+}
+
+export interface PillarScoreDetail {
+  score: number | null;
+  baseWeight: number;
+  effectiveWeight: number;
+  available: boolean;
+}
+
+export interface OpportunityScoreResult {
+  opportunityScore: number;
+  actionLabel: ActionLabel;
+  fallingKnifeFlag: boolean;
+  dataCompleteness: number;
+  pillars: {
+    highLowValue: PillarScoreDetail;
+    orderFlow: PillarScoreDetail;
+    corporateEvents: PillarScoreDetail;
+    reddit: PillarScoreDetail;
+    userThesis: PillarScoreDetail;
+  };
+  rationale: string[];
+  riskFlags: string[];
+}
+
+export interface SignalEvidenceItem {
+  id: string;
+  sourceType: 'REDDIT' | 'NEWS' | 'EARNINGS_CALL' | 'CEO_MEETING' | 'SEC_FILING';
+  publishedAt: string;
+  title: string;
+  summary: string | null;
+  polarityScore: number | null;
+  growthSignal: number | null;
+  url: string | null;
+  llmModel: string | null;
+}
+
+export interface TickerQualitativeSummary {
+  redditScore: number | null;
+  redditDocCount: number;
+  corporateEventsScore: number | null;
+  corporateDocCount: number;
+  topReddit: SignalEvidenceItem[];
+  topCorporate: SignalEvidenceItem[];
+}
+
+export interface TickerOpportunitySnapshot {
+  symbol: string;
+  provider: string;
+  asOfTimestamp: number;
+  fetchedAt: number;
+  barsCount: number;
+  snapshotId?: string | null;
+  meta: {
+    currency?: string;
+    exchangeName?: string;
+    instrumentType?: string;
+    marketState: string;
+    regularMarketVolume: number | null;
+  };
+  valuation: {
+    currentPrice: number;
+    previousClose: number | null;
+    dayChangePct: number | null;
+    ranges: {
+      d30: HorizonRangeMetrics;
+      d90: HorizonRangeMetrics;
+      w52: HorizonRangeMetrics;
+      y2: HorizonRangeMetrics;
+    };
+    technicals: TechnicalContext;
+  };
+  orderFlow: OrderFlowSummary;
+  activeThesis: ActiveThesisSignal | null;
+  qualitative: TickerQualitativeSummary | null;
+  scoring: OpportunityScoreResult;
+}
+
+export interface OpportunitiesResponse {
+  timestamp: number;
+  provider: string;
+  benchmark: {
+    symbol: string;
+    momentum20dPct: number | null;
+  };
+  count: number;
+  ranked: TickerOpportunitySnapshot[];
+  failed: Array<{ symbol: string; reason: string }>;
+}

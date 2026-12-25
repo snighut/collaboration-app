@@ -64,7 +64,7 @@ export async function GET(request: NextRequest) {
   const symbols = symbolsParam
     .split(',')
     .map((symbol) => symbol.trim().toUpperCase())
-    .filter((symbol) => /^[A-Z]{1,6}$/.test(symbol));
+    .filter((symbol) => /^[A-Z0-9.\-^]{1,12}$/.test(symbol));
 
   if (symbols.length === 0) {
     return NextResponse.json({ error: 'No valid symbols provided' }, { status: 400 });
