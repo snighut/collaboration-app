@@ -34,8 +34,24 @@ interface SymbolFetchResult {
 // In-flight request cache to deduplicate simultaneous requests for the same symbol
 const inflightRequests = new Map<string, Promise<SymbolFetchResult>>();
 
-async function fetchYahooSeriesInternal(symbol: string, range: string = '1d'): Promise<SymbolFetchResult> {
-  const endpoint = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(symbol)}?interval=1m&range=${range}`;
+// Short TTL cache for multi-day historical charts (30d/90d/52w/2y) so tab switches are instant
+const historicalChartCache = new Map<string, { expiresAt: number; data: SymbolFetchResult }>();
+const HISTORICAL_CACHE_TTL_MS = 5 * 60 * 1000;
+
+const HORIZON_MAP: Record<string, { range: string; interval: string }> = {
+  '1d': { range: '1d', interval: '1m' },
+  d30: { range: '1mo', interval: '1d' },
+  d90: { range: '3mo', interval: '1d' },
+  w52: { range: '1y', interval: '1d' },
+  y2: { range: '2y', interval: '1d' },
+};
+
+async function fetchYahooSeriesInternal(
+  symbol: string,
+  range: string = '1d',
+  interval: string = '1m',
+): Promise<SymbolFetchResult> {
+  const endpoint = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(symbol)}?interval=${interval}&range=${range}`;
   const response = await fetch(endpoint, {
     cache: 'no-store',
     headers: {
@@ -92,19 +108,37 @@ async function fetchYahooSeriesInternal(symbol: string, range: string = '1d'): P
   throw new Error(`No valid close prices for ${symbol}`);
 }
 
-async function fetchYahooSeries(symbol: string, range: string = '1d'): Promise<SymbolFetchResult> {
-  // Check if there's already an in-flight request for this symbol+range
-  const cacheKey = `${symbol}:${range}`;
+async function fetchYahooSeries(
+  symbol: string,
+  range: string = '1d',
+  interval: string = '1m',
+): Promise<SymbolFetchResult> {
+  const cacheKey = `${symbol}:${range}:${interval}`;
+  if (interval === '1d') {
+    const cached = historicalChartCache.get(cacheKey);
+    if (cached && cached.expiresAt > Date.now()) {
+      return cached.data;
+    }
+  }
+
   const existing = inflightRequests.get(cacheKey);
   if (existing) {
     return existing;
   }
 
-  // Create a new request and store it in the cache
-  const promise = fetchYahooSeriesInternal(symbol, range).finally(() => {
-    // Clean up the cache after the request completes (success or failure)
-    inflightRequests.delete(cacheKey);
-  });
+  const promise = fetchYahooSeriesInternal(symbol, range, interval)
+    .then((result) => {
+      if (interval === '1d') {
+        historicalChartCache.set(cacheKey, {
+          expiresAt: Date.now() + HISTORICAL_CACHE_TTL_MS,
+          data: result,
+        });
+      }
+      return result;
+    })
+    .finally(() => {
+      inflightRequests.delete(cacheKey);
+    });
 
   inflightRequests.set(cacheKey, promise);
   return promise;
@@ -148,6 +182,8 @@ async function fetchLatestPricesBatch(symbols: string[]): Promise<Record<string,
 export async function GET(request: NextRequest) {
   const symbolsParam = request.nextUrl.searchParams.get('symbols') ?? '';
   const mode = request.nextUrl.searchParams.get('mode') ?? 'historical'; // 'historical' or 'latest'
+  const horizonParam = (request.nextUrl.searchParams.get('horizon') ?? '1d').trim();
+  const horizonSpec = HORIZON_MAP[horizonParam] ?? HORIZON_MAP['1d'];
   
   const symbols = symbolsParam
     .split(',')
@@ -200,11 +236,11 @@ export async function GET(request: NextRequest) {
       );
     }
   } else {
-    // Historical mode: Fetch each symbol individually (with deduplication)
+    // Historical mode: Fetch each symbol individually (with deduplication & TTL cache for daily ranges)
     await Promise.all(
       uniqueSymbols.map(async (symbol) => {
         try {
-          const result = await fetchYahooSeries(symbol, '1d');
+          const result = await fetchYahooSeries(symbol, horizonSpec.range, horizonSpec.interval);
           resultData[symbol] = result.points;
           metadata[symbol] = {
             marketState: result.marketState,

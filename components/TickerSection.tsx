@@ -1,6 +1,6 @@
 'use client'
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   AlertTriangle,
   ArrowDownRight,
@@ -20,6 +20,15 @@ import {
 
 type SentimentRange = 'days' | 'months' | 'years';
 type RangeHorizonKey = 'd30' | 'd90' | 'w52' | 'y2';
+type ChartModeKey = RangeHorizonKey | '1d';
+
+const HORIZON_LABEL: Record<ChartModeKey, string> = {
+  '1d': '1D Live',
+  d30: '30D',
+  d90: '90D',
+  w52: '52W',
+  y2: '2Y',
+};
 
 interface SentimentPredictionPoint {
   [horizon: string]: {
@@ -101,13 +110,50 @@ function scoreBarColor(score: number, fallingKnife: boolean): string {
   return 'bg-amber-500';
 }
 
-function SparklineChart({ points, pageLoadTimestamp }: { points: PricePoint[]; pageLoadTimestamp: number }) {
+function SparklineChart({
+  points,
+  pageLoadTimestamp,
+  chartMode,
+  selectedHorizon,
+  isLoading,
+  onSelectChartMode,
+}: {
+  points: PricePoint[];
+  pageLoadTimestamp: number;
+  chartMode: ChartModeKey;
+  selectedHorizon: RangeHorizonKey;
+  isLoading: boolean;
+  onSelectChartMode: (mode: ChartModeKey) => void;
+}) {
   const [hoveredIndex, setHoveredIndex] = useState<number | null>(null);
+
+  const firstPrice = points.length > 0 ? points[0].price : null;
+  const lastPrice = points.length > 0 ? points[points.length - 1].price : null;
+  const periodChangePct =
+    firstPrice && lastPrice && firstPrice > 0
+      ? ((lastPrice - firstPrice) / firstPrice) * 100
+      : null;
+  const isPositive = (periodChangePct ?? 0) >= 0;
 
   if (points.length === 0) {
     return (
-      <div className="mb-3 h-16 w-full rounded-lg bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 p-2 flex items-center justify-center text-xs text-slate-400">
-        Loading intraday chart...
+      <div className="mb-3 rounded-lg bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 p-2">
+        <div className="flex items-center justify-between text-[10px] text-slate-500 mb-1">
+          <span className="font-semibold">{HORIZON_LABEL[chartMode]} Price Chart</span>
+          <button
+            onClick={() => onSelectChartMode('1d')}
+            className={`px-1.5 py-0.5 rounded font-semibold ${
+              chartMode === '1d'
+                ? 'bg-blue-600 text-white'
+                : 'bg-slate-200 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
+            }`}
+          >
+            1D Live
+          </button>
+        </div>
+        <div className="h-14 flex items-center justify-center text-xs text-slate-400">
+          {isLoading ? `Loading ${HORIZON_LABEL[chartMode]} chart...` : 'No chart data available'}
+        </div>
       </div>
     );
   }
@@ -118,65 +164,139 @@ function SparklineChart({ points, pageLoadTimestamp }: { points: PricePoint[]; p
 
   const hoveredPoint = hoveredIndex !== null ? points[hoveredIndex] : null;
   const x = hoveredIndex !== null ? (hoveredIndex / Math.max(1, points.length - 1)) * 300 : null;
-  const y = hoveredPoint ? 54 - ((hoveredPoint.price - minPrice) / range) * 48 : null;
+  const y = hoveredPoint ? 54 - ((hoveredPoint.price - minPrice) / range) * 46 : null;
+
+  const polylinePoints = points
+    .map((point, index) => {
+      const chartX = (index / Math.max(1, points.length - 1)) * 300;
+      const chartY = 54 - ((point.price - minPrice) / range) * 46;
+      return `${chartX},${chartY}`;
+    })
+    .join(' ');
+
+  const strokeColorClass =
+    chartMode === '1d'
+      ? 'text-blue-600 dark:text-blue-400'
+      : isPositive
+        ? 'text-emerald-500 dark:text-emerald-400'
+        : 'text-red-500 dark:text-red-400';
+
+  const formatTimestamp = (ts: number) =>
+    chartMode === '1d'
+      ? new Date(ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+      : new Date(ts).toLocaleDateString([], { month: 'short', day: 'numeric', year: '2-digit' });
 
   return (
-    <div className="mb-3 h-16 w-full rounded-lg bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 p-1.5 relative">
-      <svg
-        viewBox="0 0 300 58"
-        className="w-full h-full"
-        preserveAspectRatio="none"
-        onMouseMove={(event) => {
-          const bounds = event.currentTarget.getBoundingClientRect();
-          const relativeX = event.clientX - bounds.left;
-          const ratio = Math.max(0, Math.min(1, relativeX / bounds.width));
-          setHoveredIndex(Math.round(ratio * Math.max(0, points.length - 1)));
-        }}
-        onMouseLeave={() => setHoveredIndex(null)}
-      >
-        <polyline
-          fill="none"
-          stroke="currentColor"
-          className="text-blue-600 dark:text-blue-400"
-          strokeWidth="2"
-          points={points
-            .map((point, index) => {
-              const chartX = (index / Math.max(1, points.length - 1)) * 300;
-              const chartY = 54 - ((point.price - minPrice) / range) * 48;
-              return `${chartX},${chartY}`;
-            })
-            .join(' ')}
-        />
-        {hoveredPoint && x !== null && y !== null && (
-          <>
-            <line
-              x1={x}
-              y1={4}
-              x2={x}
-              y2={54}
-              stroke="currentColor"
-              className="text-slate-400"
-              strokeDasharray="2 2"
-            />
-            <circle
-              cx={x}
-              cy={y}
-              r={2.8}
-              fill="currentColor"
-              className={hoveredPoint.timestamp > pageLoadTimestamp ? 'text-emerald-500' : 'text-blue-600'}
-            />
-          </>
-        )}
-      </svg>
-      {hoveredPoint && x !== null && (
-        <div
-          className="absolute -top-8 z-10 px-2 py-0.5 rounded text-[11px] bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900 whitespace-nowrap pointer-events-none"
-          style={{ left: `${(x / 300) * 100}%`, transform: 'translateX(-50%)' }}
-        >
-          ${formatNumber(hoveredPoint.price)} •{' '}
-          {new Date(hoveredPoint.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+    <div className="mb-3 rounded-lg bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 p-2 relative">
+      <div className="flex items-center justify-between text-[10px] mb-1">
+        <div className="flex items-center gap-1.5">
+          <span className="font-semibold text-slate-600 dark:text-slate-300">
+            {HORIZON_LABEL[chartMode]} Chart
+          </span>
+          {periodChangePct !== null && (
+            <span
+              className={`font-bold ${
+                isPositive
+                  ? 'text-emerald-600 dark:text-emerald-400'
+                  : 'text-red-600 dark:text-red-400'
+              }`}
+            >
+              {periodChangePct >= 0 ? '+' : ''}
+              {periodChangePct.toFixed(1)}%
+            </span>
+          )}
+          {isLoading && <span className="text-slate-400">updating...</span>}
         </div>
-      )}
+        <div className="flex items-center gap-1 text-[9px] text-slate-400">
+          <span>
+            ${formatNumber(minPrice, 1)}–${formatNumber(maxPrice, 1)}
+          </span>
+          <button
+            onClick={() => onSelectChartMode(chartMode === '1d' ? selectedHorizon : '1d')}
+            className={`ml-1 px-1.5 py-0.5 rounded font-semibold ${
+              chartMode === '1d'
+                ? 'bg-blue-600 text-white'
+                : 'bg-slate-200 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-300 dark:hover:bg-slate-700'
+            }`}
+            title="Toggle between selected High/Low range chart and 1D live intraday ticks"
+          >
+            1D
+          </button>
+        </div>
+      </div>
+
+      <div className="h-16 w-full relative">
+        <svg
+          viewBox="0 0 300 58"
+          className="w-full h-full"
+          preserveAspectRatio="none"
+          onMouseMove={(event) => {
+            const bounds = event.currentTarget.getBoundingClientRect();
+            const relativeX = event.clientX - bounds.left;
+            const ratio = Math.max(0, Math.min(1, relativeX / bounds.width));
+            setHoveredIndex(Math.round(ratio * Math.max(0, points.length - 1)));
+          }}
+          onMouseLeave={() => setHoveredIndex(null)}
+        >
+          <line
+            x1={0}
+            y1={8}
+            x2={300}
+            y2={8}
+            stroke="currentColor"
+            className="text-slate-300/60 dark:text-slate-700/70"
+            strokeDasharray="3 3"
+          />
+          <line
+            x1={0}
+            y1={54}
+            x2={300}
+            y2={54}
+            stroke="currentColor"
+            className="text-slate-300/60 dark:text-slate-700/70"
+            strokeDasharray="3 3"
+          />
+          <polyline
+            fill="none"
+            stroke="currentColor"
+            className={strokeColorClass}
+            strokeWidth="2"
+            points={polylinePoints}
+          />
+          {hoveredPoint && x !== null && y !== null && (
+            <>
+              <line
+                x1={x}
+                y1={4}
+                x2={x}
+                y2={54}
+                stroke="currentColor"
+                className="text-slate-400"
+                strokeDasharray="2 2"
+              />
+              <circle
+                cx={x}
+                cy={y}
+                r={2.8}
+                fill="currentColor"
+                className={
+                  chartMode === '1d' && hoveredPoint.timestamp > pageLoadTimestamp
+                    ? 'text-emerald-500'
+                    : strokeColorClass
+                }
+              />
+            </>
+          )}
+        </svg>
+        {hoveredPoint && x !== null && (
+          <div
+            className="absolute -top-8 z-10 px-2 py-0.5 rounded text-[11px] bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900 whitespace-nowrap pointer-events-none shadow"
+            style={{ left: `${Math.max(18, Math.min(82, (x / 300) * 100))}%`, transform: 'translateX(-50%)' }}
+          >
+            ${formatNumber(hoveredPoint.price)} • {formatTimestamp(hoveredPoint.timestamp)}
+          </div>
+        )}
+      </div>
     </div>
   );
 }
@@ -195,8 +315,41 @@ export default function TickerSection({
   hasActivePortfolio,
 }: TickerSectionProps) {
   const [selectedHorizon, setSelectedHorizon] = useState<RangeHorizonKey>('w52');
+  const [chartMode, setChartMode] = useState<ChartModeKey>('w52');
+  const [horizonSeriesMap, setHorizonSeriesMap] = useState<Partial<Record<RangeHorizonKey, PricePoint[]>>>({});
+  const [loadingChartHorizon, setLoadingChartHorizon] = useState<RangeHorizonKey | null>(null);
   const [showDetails, setShowDetails] = useState(false);
   const [sentimentRange, setSentimentRange] = useState<SentimentRange>('days');
+
+  useEffect(() => {
+    if (chartMode === '1d') return;
+    if (horizonSeriesMap[chartMode]) return;
+
+    let cancelled = false;
+    setLoadingChartHorizon(chartMode);
+    fetch(`/api/stock/prices?symbols=${encodeURIComponent(ticker)}&mode=historical&horizon=${chartMode}`)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((payload) => {
+        if (cancelled || !payload?.data?.[ticker]) return;
+        const pts: PricePoint[] = payload.data[ticker];
+        setHorizonSeriesMap((prev) => ({ ...prev, [chartMode]: pts }));
+      })
+      .catch(() => {
+        // Fallback to intraday series if historical fetch transiently fails
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setLoadingChartHorizon((curr) => (curr === chartMode ? null : curr));
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [chartMode, ticker, horizonSeriesMap]);
+
+  const activeChartPoints =
+    chartMode === '1d' ? series : (horizonSeriesMap[chartMode] ?? series);
 
   const currentPrice = opportunity?.valuation.currentPrice ?? legacySignal?.latestPrice ?? null;
   const dayChangePct = opportunity?.valuation.dayChangePct ?? null;
@@ -393,7 +546,10 @@ export default function TickerSection({
                 {(['d30', 'd90', 'w52', 'y2'] as const).map((key) => (
                   <button
                     key={key}
-                    onClick={() => setSelectedHorizon(key)}
+                    onClick={() => {
+                      setSelectedHorizon(key);
+                      setChartMode(key);
+                    }}
                     className={`px-2 py-0.5 text-[10px] font-semibold uppercase ${
                       selectedHorizon === key
                         ? 'bg-blue-600 text-white'
@@ -593,8 +749,18 @@ export default function TickerSection({
           </div>
         )}
 
-        {/* Intraday Sparkline */}
-        <SparklineChart points={series} pageLoadTimestamp={pageLoadTimestamp} />
+        {/* Synchronized Horizon / Intraday Sparkline */}
+        <SparklineChart
+          points={activeChartPoints}
+          pageLoadTimestamp={pageLoadTimestamp}
+          chartMode={chartMode}
+          selectedHorizon={selectedHorizon}
+          isLoading={loadingChartHorizon === chartMode}
+          onSelectChartMode={(mode) => {
+            setChartMode(mode);
+            if (mode !== '1d') setSelectedHorizon(mode);
+          }}
+        />
 
         {/* Rationale & Risk Flags */}
         {opportunity && (
