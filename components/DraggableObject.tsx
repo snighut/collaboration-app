@@ -15,6 +15,7 @@ interface DraggableObjectProps {
   onAnchorDragStart?: (anchorPosition: string, x: number, y: number) => void;
   resetInteraction?: number;
   onDragStartObject?: () => void;
+  onDragMoveObject?: (offsetX: number, offsetY: number) => void;
   onDragEndObject?: () => void;
   groupDragOffset?: { x: number; y: number } | null;
   stageScale?: number;
@@ -55,10 +56,11 @@ const ImageShape: React.FC<{ obj: CanvasObject; active: boolean; isGrayedOut: bo
 };
 
 const DraggableObject: React.FC<DraggableObjectProps> = ({
-  obj, active, isGrayedOut, onSelect, onUpdate, onStartTextEdit, onAnchorDragStart, resetInteraction, onDragStartObject, onDragEndObject, groupDragOffset, stageScale = 1, onOpenInspector, dimmed = false, lintSeverity, outageStatus
+  obj, active, isGrayedOut, onSelect, onUpdate, onStartTextEdit, onAnchorDragStart, resetInteraction, onDragStartObject, onDragMoveObject, onDragEndObject, groupDragOffset, stageScale = 1, onOpenInspector, dimmed = false, lintSeverity, outageStatus
 }) => {
   // Cancel hold timer and set drag state on any drag move
-  const handleDragMove = () => {
+  const handleDragMove = (e: any) => {
+    e.cancelBubble = true;
     if (holdTimer.current) {
       clearTimeout(holdTimer.current);
       holdTimer.current = null;
@@ -66,6 +68,9 @@ const DraggableObject: React.FC<DraggableObjectProps> = ({
     isDraggingRef.current = true;
     setIsHoldingForConnection(false);
     setDraggable(true);
+    if (typeof onDragMoveObject === 'function' && e?.target) {
+      onDragMoveObject(e.target.x() - obj.x, e.target.y() - obj.y);
+    }
   };
   const groupRef = useRef<any>(null);
   const [draggable, setDraggable] = useState(true);
@@ -159,10 +164,11 @@ const DraggableObject: React.FC<DraggableObjectProps> = ({
         if (stage) {
           const pointerPos = stage.getPointerPosition();
           if (pointerPos) {
-            // Find nearest anchor to the tap position
+            // Find nearest anchor in world canvas coordinates (accounting for stage pan & zoom)
             const anchors = getAnchorPoints();
-            const pointerAbsX = pointerPos.x;
-            const pointerAbsY = pointerPos.y;
+            const currentScale = stage.scaleX() || stageScale || 1;
+            const pointerWorldX = (pointerPos.x - stage.x()) / currentScale;
+            const pointerWorldY = (pointerPos.y - stage.y()) / currentScale;
             let nearestAnchor = anchors[0];
             let minDistance = Infinity;
             
@@ -170,8 +176,8 @@ const DraggableObject: React.FC<DraggableObjectProps> = ({
               const anchorAbsX = obj.x + anchor.x;
               const anchorAbsY = obj.y + anchor.y;
               const distance = Math.sqrt(
-                Math.pow(pointerAbsX - anchorAbsX, 2) + 
-                Math.pow(pointerAbsY - anchorAbsY, 2)
+                Math.pow(pointerWorldX - anchorAbsX, 2) + 
+                Math.pow(pointerWorldY - anchorAbsY, 2)
               );
               if (distance < minDistance) {
                 minDistance = distance;
@@ -232,6 +238,7 @@ const DraggableObject: React.FC<DraggableObjectProps> = ({
   }, [obj.type, active, obj.content]);
 
   const handleDragEnd = (e: any) => {
+    e.cancelBubble = true;
     const node = e.target;
     onUpdate({
       x: node.x(),
@@ -242,7 +249,8 @@ const DraggableObject: React.FC<DraggableObjectProps> = ({
     initialPosition.current = null;
   };
 
-  const handleDragStart = () => {
+  const handleDragStart = (e?: any) => {
+    if (e) e.cancelBubble = true;
     // Cancel connection timer when drag starts
     if (holdTimer.current) {
       clearTimeout(holdTimer.current);
@@ -594,15 +602,9 @@ const DraggableObject: React.FC<DraggableObjectProps> = ({
       y={obj.y + (groupDragOffset?.y || 0)}
       opacity={dimmed && !active ? 0.16 : 1}
       draggable={draggable}
-      onDragStart={(e) => {
-        handleDragStart();
-        if (typeof onDragStartObject === 'function') onDragStartObject();
-      }}
+      onDragStart={handleDragStart}
       onDragMove={handleDragMove}
-      onDragEnd={(e) => {
-        handleDragEnd(e);
-        if (typeof onDragEndObject === 'function') onDragEndObject();
-      }}
+      onDragEnd={handleDragEnd}
       onClick={onSelect}
       onTap={onSelect}
       onTouchStart={handleTouchStart}

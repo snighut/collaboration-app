@@ -160,7 +160,7 @@ const NodeInspectorDrawer: React.FC<NodeInspectorDrawerProps> = ({
     <aside
       aria-label={`Node details for ${details.displayName}`}
       data-testid="node-inspector-drawer"
-      className="fixed top-16 right-16 bottom-4 z-50 w-[440px] max-w-[90vw] flex flex-col rounded-2xl border border-gray-200 dark:border-neutral-700 bg-white/95 dark:bg-neutral-900/95 backdrop-blur-md shadow-2xl overflow-hidden text-gray-900 dark:text-gray-100"
+      className="fixed top-16 inset-x-3 bottom-3 z-[2050] md:left-auto md:right-16 md:bottom-4 md:z-50 md:w-[440px] md:max-w-[calc(100vw-5rem)] flex flex-col rounded-2xl border border-gray-200 dark:border-neutral-700 bg-white/95 dark:bg-neutral-900/95 backdrop-blur-md shadow-2xl overflow-hidden text-gray-900 dark:text-gray-100"
     >
       {/* Header */}
       <div className="px-4 py-3.5 border-b border-gray-200 dark:border-neutral-800 flex items-start justify-between gap-3">

@@ -2,7 +2,7 @@ import React, { useState, useRef, useCallback, useReducer, useMemo } from 'react
 import { Stage, Layer, Line, Rect, Text as KonvaText, Group as KonvaGroup, Arrow as KonvaArrow } from 'react-konva';
 import { AssetType, CanvasObject, Connection } from '../types';
 import { COLORS, SVG_ASSETS, ARCHITECTURE_COMPONENTS } from '../constants';
-import { Star, Palette, Trash2, Layers, Network, Server, Database, Cloud, Cpu, HardDrive, Globe, Smartphone, Monitor, Shield, Activity, Plus, ChevronDown, ChevronUp, ZoomIn, ZoomOut, RotateCcw, GitBranch, Scale, FileCode2, ZapOff, X, Boxes, Workflow, Pencil } from 'lucide-react';
+import { Star, Palette, Trash2, Layers, Network, Server, Database, Cloud, Cpu, HardDrive, Globe, Smartphone, Monitor, Shield, Activity, Plus, ChevronDown, ChevronUp, ZoomIn, ZoomOut, RotateCcw, GitBranch, Scale, FileCode2, ZapOff, X, Boxes, Workflow, Pencil, PanelLeftClose, PanelLeftOpen } from 'lucide-react';
 import { useAuth } from './AuthProvider';
 import AuthProviders from './AuthProviders';
 import { toast } from 'sonner';
@@ -188,11 +188,97 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, onAcce
   const [isDraggingObject, setIsDraggingObject] = useState(false);
   const [designGroupsExpanded, setDesignGroupsExpanded] = useState(false);
   const [mobilePanelExpanded, setMobilePanelExpanded] = useState(false);
+  const LEFT_PANEL_MIN = 220;
+  const LEFT_PANEL_MAX = 440;
+  const LEFT_PANEL_DEFAULT = 300;
+  const [desktopPanelWidth, setDesktopPanelWidth] = useState<number>(LEFT_PANEL_DEFAULT);
+  const [desktopPanelCollapsed, setDesktopPanelCollapsed] = useState<boolean>(false);
+  const [isResizingLeftPanel, setIsResizingLeftPanel] = useState<boolean>(false);
+
+  // Hydrate desktop left-panel preferences from localStorage after mount (SSR-safe)
+  useEffect(() => {
+    try {
+      const savedWidth = Number(localStorage.getItem('nighutlabs:left-panel-width'));
+      if (Number.isFinite(savedWidth) && savedWidth >= LEFT_PANEL_MIN && savedWidth <= LEFT_PANEL_MAX) {
+        setDesktopPanelWidth(savedWidth);
+      }
+      if (localStorage.getItem('nighutlabs:left-panel-collapsed') === 'true') {
+        setDesktopPanelCollapsed(true);
+      }
+    } catch {
+      // Ignore storage access errors
+    }
+  }, []);
+
+  const toggleDesktopPanelCollapsed = useCallback(() => {
+    setDesktopPanelCollapsed((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem('nighutlabs:left-panel-collapsed', String(next));
+      } catch {
+        // Ignore storage access errors
+      }
+      return next;
+    });
+  }, []);
+
+  const handleLeftPanelResizeStart = useCallback(
+    (e: React.MouseEvent) => {
+      e.preventDefault();
+      const startX = e.clientX;
+      const startWidth = desktopPanelWidth;
+      let latestWidth = startWidth;
+      setIsResizingLeftPanel(true);
+      document.body.style.cursor = 'col-resize';
+      document.body.style.userSelect = 'none';
+
+      const onMouseMove = (moveEvent: MouseEvent) => {
+        const nextWidth = Math.min(
+          LEFT_PANEL_MAX,
+          Math.max(LEFT_PANEL_MIN, Math.round(startWidth + (moveEvent.clientX - startX))),
+        );
+        latestWidth = nextWidth;
+        setDesktopPanelWidth(nextWidth);
+      };
+
+      const onMouseUp = () => {
+        setIsResizingLeftPanel(false);
+        document.body.style.cursor = '';
+        document.body.style.userSelect = '';
+        window.removeEventListener('mousemove', onMouseMove);
+        window.removeEventListener('mouseup', onMouseUp);
+        try {
+          localStorage.setItem('nighutlabs:left-panel-width', String(latestWidth));
+        } catch {
+          // Ignore storage access errors
+        }
+      };
+
+      window.addEventListener('mousemove', onMouseMove);
+      window.addEventListener('mouseup', onMouseUp);
+    },
+    [desktopPanelWidth],
+  );
+
+  const resetDesktopPanelWidth = useCallback(() => {
+    setDesktopPanelWidth(LEFT_PANEL_DEFAULT);
+    try {
+      localStorage.setItem('nighutlabs:left-panel-width', String(LEFT_PANEL_DEFAULT));
+    } catch {
+      // Ignore storage access errors
+    }
+  }, []);
   
   // Track group drag state for real-time visual updates
   const [groupDragState, setGroupDragState] = useState<{
     groupId: string;
     objectNames: string[];
+    offsetX: number;
+    offsetY: number;
+  } | null>(null);
+  // Track single-node drag offset so connected arrows follow smoothly in real time
+  const [nodeDragState, setNodeDragState] = useState<{
+    objectName: string;
     offsetX: number;
     offsetY: number;
   } | null>(null);
@@ -946,6 +1032,30 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, onAcce
       deltaY,
       objectNames,
     });
+
+    // Re-optimize connection anchors for moved group members using their post-drag coordinates
+    const movedSet = new Set(objectNames);
+    const shiftedObjects = canvasState.objects.map((o) =>
+      movedSet.has(o.name) ? { ...o, x: o.x + deltaX, y: o.y + deltaY } : o,
+    );
+    canvasState.connections.forEach((conn) => {
+      const { from, to } = getConnectionEndpoints(conn);
+      if (!movedSet.has(from) && !movedSet.has(to)) return;
+      const fromObj = shiftedObjects.find((o) => o.name === from);
+      const toObj = shiftedObjects.find((o) => o.name === to);
+      if (!fromObj || !toObj) return;
+      const optimalAnchors = findOptimalAnchors(fromObj, toObj);
+      if (conn.fromPoint !== optimalAnchors.fromPoint || conn.toPoint !== optimalAnchors.toPoint) {
+        dispatch({
+          type: 'UPDATE_CONNECTION',
+          name: conn.name,
+          updates: {
+            fromPoint: optimalAnchors.fromPoint,
+            toPoint: optimalAnchors.toPoint,
+          },
+        });
+      }
+    });
   };
 
   // Handler for when a design group is resized
@@ -966,16 +1076,19 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, onAcce
     });
   };
 
-// Update stage dimensions on container resize
+// Update stage dimensions on container resize (window resize, orientation change, or sidebar toggle)
   React.useEffect(() => {
     if (!canvasReady) return;
+    const container = containerRef.current;
     const updateDimensions = () => {
       if (containerRef.current) {
         const width = containerRef.current.offsetWidth;
         const height = containerRef.current.offsetHeight;
         // Guard against 0 dimensions which cause Konva drawImage errors
         if (width > 0 && height > 0) {
-          setStageDimensions({ width, height });
+          setStageDimensions((prev) =>
+            prev.width === width && prev.height === height ? prev : { width, height },
+          );
         }
       }
     };
@@ -984,8 +1097,14 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, onAcce
     const timeoutId = setTimeout(updateDimensions, 350);
     updateDimensions();
     window.addEventListener('resize', updateDimensions);
+    let resizeObserver: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== 'undefined' && container) {
+      resizeObserver = new ResizeObserver(() => updateDimensions());
+      resizeObserver.observe(container);
+    }
     return () => {
       window.removeEventListener('resize', updateDimensions);
+      resizeObserver?.disconnect();
       clearTimeout(timeoutId);
     };
   }, [mobilePanelExpanded, canvasReady]);
@@ -1236,8 +1355,30 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, onAcce
           {saving ? 'Saving...' : saveSuccess ? 'Saved!' : isReadOnlyShowcase ? 'Save Copy' : 'Save'}
         </button>
       </div>
-      {/* Left Panel: Architecture Components */}
-      <aside className={`w-full md:w-1/5 md:min-w-[300px] ${mobilePanelExpanded ? 'h-[40%]' : 'h-auto'} md:h-full bg-gray-50 dark:bg-neutral-800 border-r border-gray-200 dark:border-neutral-700 flex flex-col transition-all duration-300`}>
+      {/* Left Panel: Architecture Components (resizable & collapsible on desktop, accordion on mobile) */}
+      <aside
+        data-testid="left-tool-panel"
+        style={{ '--left-panel-width': `${desktopPanelCollapsed ? 0 : desktopPanelWidth}px` } as React.CSSProperties}
+        className={`w-full md:w-[var(--left-panel-width)] md:shrink-0 ${mobilePanelExpanded ? 'h-[40%]' : 'h-auto'} md:h-full bg-gray-50 dark:bg-neutral-800 ${
+          desktopPanelCollapsed ? 'md:border-r-0 md:overflow-hidden' : 'border-r border-gray-200 dark:border-neutral-700'
+        } flex flex-col ${isResizingLeftPanel ? 'transition-none' : 'transition-all duration-200'}`}
+      >
+        {/* Desktop Panel Header with Collapse Toggle */}
+        {!desktopPanelCollapsed && (
+          <div className="hidden md:flex items-center justify-between px-4 py-2 border-b border-gray-200 dark:border-neutral-700 bg-gray-100/70 dark:bg-neutral-800/90 shrink-0">
+            <span className="text-[11px] font-bold tracking-wider text-gray-500 dark:text-gray-400">TOOL PANEL</span>
+            <button
+              type="button"
+              data-testid="collapse-tool-panel-button"
+              onClick={toggleDesktopPanelCollapsed}
+              title="Collapse tool panel"
+              aria-label="Collapse tool panel"
+              className="p-1 rounded-md text-gray-500 hover:text-gray-800 dark:text-gray-400 dark:hover:text-gray-100 hover:bg-gray-200/70 dark:hover:bg-neutral-700 transition-colors"
+            >
+              <PanelLeftClose size={15} />
+            </button>
+          </div>
+        )}
         {/* Mobile Toolbar: panel toggle + Save */}
         <div className="md:hidden flex items-center justify-between gap-3 w-full px-3 py-2 border-b border-gray-200 dark:border-neutral-700 bg-gray-100 dark:bg-neutral-700">
           <button
@@ -1879,12 +2020,49 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, onAcce
         </div>
       </aside>
 
-      {/* Right: Canvas (80%) */}
+      {/* Desktop Drag-Resize Divider */}
+      {!desktopPanelCollapsed && (
+        <div
+          role="separator"
+          aria-orientation="vertical"
+          aria-label="Resize tool panel"
+          aria-valuemin={LEFT_PANEL_MIN}
+          aria-valuemax={LEFT_PANEL_MAX}
+          aria-valuenow={desktopPanelWidth}
+          data-testid="left-panel-resize-handle"
+          title="Drag to resize tool panel (double-click to reset)"
+          onMouseDown={handleLeftPanelResizeStart}
+          onDoubleClick={resetDesktopPanelWidth}
+          className={`hidden md:flex items-center justify-center w-1.5 -ml-[3px] z-20 cursor-col-resize shrink-0 group select-none transition-colors ${
+            isResizingLeftPanel
+              ? 'bg-teal-500/50'
+              : 'bg-transparent hover:bg-teal-500/35'
+          }`}
+        >
+          <div className="w-[2px] h-10 rounded-full bg-gray-300 dark:bg-neutral-600 group-hover:bg-teal-400 transition-colors" />
+        </div>
+      )}
+
+      {/* Right: Canvas */}
       <section 
         ref={containerRef}
-        className="w-full md:w-4/5 flex-1 md:h-full relative bg-[radial-gradient(#e5e7eb_1px,transparent_1px)] dark:bg-[radial-gradient(#475569_1px,transparent_1px)] [background-size:20px_20px] overflow-hidden"
+        className="w-full flex-1 min-w-0 md:h-full relative bg-[radial-gradient(#e5e7eb_1px,transparent_1px)] dark:bg-[radial-gradient(#475569_1px,transparent_1px)] [background-size:20px_20px] overflow-hidden"
       >
-        <div className="absolute top-4 right-4 flex gap-2 z-[1001]">
+        {/* Desktop Expand Tool Panel Button (shown when collapsed) */}
+        {desktopPanelCollapsed && (
+          <button
+            type="button"
+            data-testid="expand-tool-panel-button"
+            onClick={toggleDesktopPanelCollapsed}
+            title="Expand tool panel"
+            aria-label="Expand tool panel"
+            className="hidden md:inline-flex items-center gap-1.5 absolute top-3 left-3 z-30 px-2.5 py-1.5 rounded-xl bg-white/90 dark:bg-neutral-900/90 backdrop-blur-md border border-gray-200 dark:border-neutral-700 shadow-lg text-xs font-semibold text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-neutral-800 transition-colors"
+          >
+            <PanelLeftOpen size={15} />
+            <span>Tools</span>
+          </button>
+        )}
+        <div className="absolute bottom-4 left-4 md:bottom-auto md:left-auto md:top-4 md:right-4 flex gap-2 z-[1001]">
            {(activeName || activeGroupId || activeConnectionIndex !== null) && (
               <button 
                 onClick={(e) => { 
@@ -1910,8 +2088,10 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, onAcce
             data-testid="canvas-intelligence-bar"
             className={`absolute top-3 z-30 flex flex-wrap items-center gap-1.5 px-2.5 py-1.5 rounded-2xl bg-white/90 dark:bg-neutral-900/90 backdrop-blur-md border border-gray-200 dark:border-neutral-700 shadow-lg text-[11px] w-max transition-all ${
               anyRightDrawerOpen
-                ? 'left-4 max-w-[calc(100%-536px)] justify-start'
-                : 'left-1/2 -translate-x-1/2 max-w-[calc(100%-96px)] justify-center'
+                ? desktopPanelCollapsed
+                  ? 'left-1/2 -translate-x-1/2 max-w-[calc(100%-24px)] justify-center md:left-24 md:translate-x-0 md:max-w-[calc(100%-616px)] md:justify-start'
+                  : 'left-1/2 -translate-x-1/2 max-w-[calc(100%-24px)] justify-center md:left-4 md:translate-x-0 md:max-w-[calc(100%-536px)] md:justify-start'
+                : 'left-1/2 -translate-x-1/2 max-w-[calc(100%-24px)] md:max-w-[calc(100%-96px)] justify-center'
             }`}
           >
             {/* Interactive Flow Walkthrough Selector + Manual Flow Builder */}
@@ -2057,7 +2237,7 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, onAcce
             data-testid="canvas-overlay-banner"
             className={`absolute bottom-4 z-30 rounded-xl border px-3.5 py-2.5 shadow-xl backdrop-blur-md text-xs transition-all ${
               anyRightDrawerOpen
-                ? 'left-4 max-w-[calc(100%-540px)]'
+                ? 'left-1/2 -translate-x-1/2 max-w-[640px] w-[90%] md:left-4 md:translate-x-0 md:w-auto md:max-w-[calc(100%-540px)]'
                 : 'left-1/2 -translate-x-1/2 max-w-[640px] w-[90%]'
             } ${
               outageSim
@@ -2175,7 +2355,8 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, onAcce
           scaleY={scale}
           onWheel={handleWheel}
           onDragEnd={(e) => {
-            // Only update canvas position if not dragging an object
+            // Only update canvas position when the Stage itself was dragged (ignore bubbling child drags)
+            if (e.target !== e.target.getStage()) return;
             if (!isDraggingObject) {
               dispatch({
                 type: 'UPDATE_STAGE',
@@ -2228,6 +2409,7 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, onAcce
             const clickedOnEmpty = e.target === e.target.getStage();
             if (clickedOnEmpty) {
               setActiveName(null);
+              setActiveGroupId(null);
               setActiveConnectionIndex(null);
               setEditingTextName(null);
               setTextInputPosition(null);
@@ -2391,7 +2573,17 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, onAcce
               connections={canvasState.connections}
               objects={canvasState.objects}
               designGroups={canvasState.designGroups}
-              groupDragState={groupDragState}
+              groupDragState={
+                groupDragState ??
+                (nodeDragState
+                  ? {
+                      groupId: '__node__',
+                      objectNames: [nodeDragState.objectName],
+                      offsetX: nodeDragState.offsetX,
+                      offsetY: nodeDragState.offsetY,
+                    }
+                  : null)
+              }
               activeConnectionIndex={activeConnectionIndex}
               highlightedIndices={flowEdgeSet}
               stepMap={activeStepMap}
@@ -2480,11 +2672,14 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, onAcce
                 }}
                 onDragStartObject={() => { 
                   setIsDraggingObject(true);
-                  console.log('Started dragging object', obj.name);
+                  setNodeDragState({ objectName: obj.name, offsetX: 0, offsetY: 0 });
+                }}
+                onDragMoveObject={(offsetX, offsetY) => {
+                  setNodeDragState({ objectName: obj.name, offsetX, offsetY });
                 }}
                 onDragEndObject={() => { 
                   setIsDraggingObject(false);
-                  console.log('Ended dragging object', obj.name);
+                  setNodeDragState(null);
                   // Update connection anchor points for optimal routing
                   updateConnectionAnchors(obj.name);
                 }}

@@ -106,6 +106,7 @@ const DesignGroupRenderer: React.FC<DesignGroupRendererProps> = ({
   const resizeStartRef = useRef<{ [groupId: string]: { width: number; height: number; startX: number; startY: number } }>({});
   // Track live resize dimensions for preview
   const [resizingGroup, setResizingGroup] = useState<{ groupId: string; width: number; height: number } | null>(null);
+  const resizingGroupRef = useRef<{ groupId: string; width: number; height: number } | null>(null);
   // Ref for getting absolute positions
   const groupRefs = useRef<{ [groupId: string]: any }>({});
   
@@ -203,7 +204,7 @@ const DesignGroupRenderer: React.FC<DesignGroupRendererProps> = ({
             onDragMove={handleDragMove}
             onDragEnd={handleDragEnd}
           >
-            {/* Group boundary rectangle - position is relative to parent Group now */}
+            {/* Group boundary rectangle - interior passes clicks/drags through to Stage for smooth panning */}
             <Rect
               x={0}
               y={0}
@@ -211,12 +212,19 @@ const DesignGroupRenderer: React.FC<DesignGroupRendererProps> = ({
               height={displayHeight}
               stroke={borderColor}
               strokeWidth={isActive ? borderThickness + 1 : borderThickness}
+              hitStrokeWidth={14}
               dash={dashArray}
-              fill="transparent"
+              fillEnabled={false}
               opacity={isActive ? 0.9 : 0.6}
               cornerRadius={8}
-              onClick={() => onSelect && onSelect(group.id)}
-              onTap={() => onSelect && onSelect(group.id)}
+              onClick={(e) => {
+                e.cancelBubble = true;
+                if (onSelect) onSelect(group.id);
+              }}
+              onTap={(e) => {
+                e.cancelBubble = true;
+                if (onSelect) onSelect(group.id);
+              }}
             />
 
             {/* Group label - draggable indicator, supports displayName */}
@@ -225,6 +233,11 @@ const DesignGroupRenderer: React.FC<DesignGroupRendererProps> = ({
               const labelText = group.displayName || group.name;
               const labelWidth = labelText.length * 8 + 16;
               
+              const handleLabelSelect = (e: any) => {
+                e.cancelBubble = true;
+                if (onSelect) onSelect(group.id);
+              };
+
               const handleLabelDblClick = () => {
                 if (onStartGroupNameEdit && groupRefs.current[group.id]) {
                   const stage = groupRefs.current[group.id].getStage();
@@ -244,6 +257,18 @@ const DesignGroupRenderer: React.FC<DesignGroupRendererProps> = ({
               
               return (
                 <>
+                  {/* Generous invisible hit area around group header pill for effortless mobile/zoomed tapping & dragging */}
+                  <Rect
+                    x={4}
+                    y={-20}
+                    width={labelWidth + 32}
+                    height={34}
+                    fill="transparent"
+                    onClick={handleLabelSelect}
+                    onTap={handleLabelSelect}
+                    onDblClick={handleLabelDblClick}
+                    onDblTap={handleLabelDblClick}
+                  />
                   <Rect
                     x={10}
                     y={-12}
@@ -252,6 +277,8 @@ const DesignGroupRenderer: React.FC<DesignGroupRendererProps> = ({
                     fill={borderColor}
                     cornerRadius={4}
                     opacity={0.9}
+                    onClick={handleLabelSelect}
+                    onTap={handleLabelSelect}
                     onDblClick={handleLabelDblClick}
                     onDblTap={handleLabelDblClick}
                   />
@@ -262,6 +289,8 @@ const DesignGroupRenderer: React.FC<DesignGroupRendererProps> = ({
                     fontSize={12}
                     fontStyle="bold"
                     fill="white"
+                    onClick={handleLabelSelect}
+                    onTap={handleLabelSelect}
                     onDblClick={handleLabelDblClick}
                     onDblTap={handleLabelDblClick}
                   />
@@ -272,6 +301,10 @@ const DesignGroupRenderer: React.FC<DesignGroupRendererProps> = ({
             {/* Drag handle indicator icon (move cursor hint) */}
             {(() => {
               const labelText = group.displayName || group.name;
+              const handleSelect = (e: any) => {
+                e.cancelBubble = true;
+                if (onSelect) onSelect(group.id);
+              };
               return (
                 <>
                   <Rect
@@ -281,6 +314,8 @@ const DesignGroupRenderer: React.FC<DesignGroupRendererProps> = ({
                     height={16}
                     fill="rgba(255,255,255,0.3)"
                     cornerRadius={3}
+                    onClick={handleSelect}
+                    onTap={handleSelect}
                   />
                   <KonvaText
                     x={labelText.length * 8 + 25}
@@ -288,6 +323,8 @@ const DesignGroupRenderer: React.FC<DesignGroupRendererProps> = ({
                     text="⋮⋮"
                     fontSize={10}
                     fill="white"
+                    onClick={handleSelect}
+                    onTap={handleSelect}
                   />
                 </>
               );
@@ -323,6 +360,12 @@ const DesignGroupRenderer: React.FC<DesignGroupRendererProps> = ({
                 x={displayWidth - 20}
                 y={displayHeight - 20}
                 draggable={true}
+                onMouseDown={(e) => {
+                  e.cancelBubble = true;
+                }}
+                onTouchStart={(e) => {
+                  e.cancelBubble = true;
+                }}
                 onDragStart={(e) => {
                   // Stop event from bubbling to parent group
                   e.cancelBubble = true;
@@ -338,6 +381,9 @@ const DesignGroupRenderer: React.FC<DesignGroupRendererProps> = ({
                     startX: pointerPos?.x || 0,
                     startY: pointerPos?.y || 0,
                   };
+                  const initial = { groupId: group.id, width: displayWidth, height: displayHeight };
+                  resizingGroupRef.current = initial;
+                  setResizingGroup(initial);
                 }}
                 onDragMove={(e) => {
                   // Stop event from bubbling
@@ -346,50 +392,61 @@ const DesignGroupRenderer: React.FC<DesignGroupRendererProps> = ({
                   const stage = e.target.getStage();
                   const pointerPos = stage?.getPointerPosition();
                   const startData = resizeStartRef.current[group.id];
+                  const stageScaleX = stage?.scaleX() || 1;
+                  const stageScaleY = stage?.scaleY() || 1;
                   
                   if (startData && pointerPos) {
-                    // Calculate delta from start position
-                    const deltaX = pointerPos.x - startData.startX;
-                    const deltaY = pointerPos.y - startData.startY;
+                    // Convert screen-pixel delta into world canvas coordinates
+                    const deltaX = (pointerPos.x - startData.startX) / stageScaleX;
+                    const deltaY = (pointerPos.y - startData.startY) / stageScaleY;
                     
                     // Calculate new dimensions with minimum size constraints
                     const newWidth = Math.max(MIN_GROUP_WIDTH, startData.width + deltaX);
                     const newHeight = Math.max(MIN_GROUP_HEIGHT, startData.height + deltaY);
                     
-                    // Update live preview
-                    setResizingGroup({
-                      groupId: group.id,
-                      width: newWidth,
-                      height: newHeight,
-                    });
+                    const next = { groupId: group.id, width: newWidth, height: newHeight };
+                    resizingGroupRef.current = next;
+                    setResizingGroup(next);
+                    
+                    // Keep the resize handle anchored at the bottom-right corner
+                    const node = e.target;
+                    node.x(newWidth - 20);
+                    node.y(newHeight - 20);
                   }
-                  
-                  // Reset the handle position (it should stay at corner)
-                  const node = e.target;
-                  node.x(0);
-                  node.y(0);
                 }}
                 onDragEnd={(e) => {
                   // Stop event from bubbling
                   e.cancelBubble = true;
                   
                   const startData = resizeStartRef.current[group.id];
+                  const latestResize = resizingGroupRef.current;
+                  const finalWidth = latestResize?.groupId === group.id ? latestResize.width : displayWidth;
+                  const finalHeight = latestResize?.groupId === group.id ? latestResize.height : displayHeight;
                   
-                  if (startData && resizingGroup && onGroupResize) {
+                  if (startData && latestResize && latestResize.groupId === group.id && onGroupResize) {
                     // Commit the resize
-                    onGroupResize(group.id, resizingGroup.width, resizingGroup.height);
+                    onGroupResize(group.id, latestResize.width, latestResize.height);
                   }
                   
                   // Clean up
                   delete resizeStartRef.current[group.id];
+                  resizingGroupRef.current = null;
                   setResizingGroup(null);
                   
-                  // Reset handle position
+                  // Keep handle anchored at the final bottom-right corner
                   const node = e.target;
-                  node.x(0);
-                  node.y(0);
+                  node.x(finalWidth - 20);
+                  node.y(finalHeight - 20);
                 }}
               >
+                {/* Generous invisible hit pad for corner resize handle on mobile/zoomed canvas */}
+                <Rect
+                  x={-10}
+                  y={-10}
+                  width={36}
+                  height={36}
+                  fill="transparent"
+                />
                 {/* Resize handle background */}
                 <Rect
                   x={0}
