@@ -1,7 +1,15 @@
-import React from 'react';
-import { Line, Arrow, Circle, Group, Path, Text, Rect, Label, Tag } from 'react-konva';
+import React, { useMemo } from 'react';
+import { Line, Arrow, Circle, Group, Path, Text, Label, Tag } from 'react-konva';
 import { Connection, CanvasObject } from '../types';
 import { ConnectionType, getConnectionTypeDefinition, getDefaultStyleForType } from '../lib/connectionTypes';
+import {
+  computeConnectionLabelLayouts,
+  getCurvedControlGeometry,
+  getOrthogonalPoints,
+  LABEL_FONT_SIZE,
+  polylineToSvgPath,
+  type ConnectionLayoutInput,
+} from '../lib/connectionLabelLayout';
 
 interface ConnectionRendererProps {
   connections: Connection[];
@@ -14,12 +22,18 @@ interface ConnectionRendererProps {
     offsetY: number;
   } | null;
   activeConnectionIndex?: number | null;
+  hoveredConnectionIndex?: number | null;
+  editingConnectionIndex?: number | null;
   onConnectionClick?: (index: number) => void;
+  onConnectionDoubleClick?: (index: number, labelWorldPos: { x: number; y: number }) => void;
+  onConnectionHover?: (index: number | null) => void;
   highlightedIndices?: Set<number> | null;
   stepMap?: Record<number, number> | null;
   brokenIndices?: Set<number> | null;
   mitigatedIndices?: Set<number> | null;
   forceLinePattern?: 'orthogonal' | 'curved' | null;
+  labelMode?: 'all' | 'focus';
+  isDarkMode?: boolean;
 }
 
 /**
@@ -386,34 +400,15 @@ const getSmoothCurvedPathWithAnchors = (
   fromPoint: string,
   toPoint: string
 ): string => {
-  const fromDir = getAnchorDirection(fromPoint);
-  const toDir = getAnchorDirection(toPoint);
-
-  const dx = x2 - x1;
-  const dy = y2 - y1;
-  const distance = Math.sqrt(dx * dx + dy * dy);
-
-  const lead = Math.min(Math.max(distance * 0.2, 18), 48);
-  const control = Math.min(Math.max(distance * 0.35, 32), 140);
-
-  const fromLeadX = x1 + fromDir.x * lead;
-  const fromLeadY = y1 + fromDir.y * lead;
-  const toLeadX = x2 + toDir.x * lead;
-  const toLeadY = y2 + toDir.y * lead;
-
-  const c1x = fromLeadX + fromDir.x * control;
-  const c1y = fromLeadY + fromDir.y * control;
-  const c2x = toLeadX + toDir.x * control;
-  const c2y = toLeadY + toDir.y * control;
-
-  return `M ${x1} ${y1} L ${fromLeadX} ${fromLeadY} C ${c1x} ${c1y}, ${c2x} ${c2y}, ${toLeadX} ${toLeadY} L ${x2} ${y2}`;
-};
-
-/**
- * Generate curved path points (legacy - keeping for compatibility)
- */
-const getCurvedPath = (x1: number, y1: number, x2: number, y2: number): string => {
-  return getSmoothCurvedPath(x1, y1, x2, y2);
+  const { p0, lead1, c1, c2, lead2, p3 } = getCurvedControlGeometry(
+    x1,
+    y1,
+    x2,
+    y2,
+    fromPoint,
+    toPoint,
+  );
+  return `M ${p0.x} ${p0.y} L ${lead1.x} ${lead1.y} C ${c1.x} ${c1.y}, ${c2.x} ${c2.y}, ${lead2.x} ${lead2.y} L ${p3.x} ${p3.y}`;
 };
 
 /**
@@ -426,134 +421,17 @@ const getSteppedPath = (x1: number, y1: number, x2: number, y2: number): string 
 
 /**
  * Generate orthogonal (rectilinear) path with 90-degree corners like Eraser.io
- * This intelligently routes based on anchor positions for natural-looking connections
+ * Uses shared polyline geometry so edge paths and label positions match identically.
  */
 const getOrthogonalPath = (
-  x1: number, 
-  y1: number, 
-  x2: number, 
+  x1: number,
+  y1: number,
+  x2: number,
   y2: number,
   fromPoint: string,
   toPoint: string
 ): string => {
-  const dx = x2 - x1;
-  const dy = y2 - y1;
-  const absDx = Math.abs(dx);
-  const absDy = Math.abs(dy);
-  
-  // Minimum segment length for clarity
-  const minSegment = 30;
-  
-  // Determine routing based on anchor points
-  const isFromHorizontal = fromPoint === 'left' || fromPoint === 'right';
-  const isToHorizontal = toPoint === 'left' || toPoint === 'right';
-  
-  // Helper to check if anchors are facing each other (optimal routing)
-  const areFacingEachOther = () => {
-    if (fromPoint === 'right' && toPoint === 'left' && dx > 0) return true;
-    if (fromPoint === 'left' && toPoint === 'right' && dx < 0) return true;
-    if (fromPoint === 'bottom' && toPoint === 'top' && dy > 0) return true;
-    if (fromPoint === 'top' && toPoint === 'bottom' && dy < 0) return true;
-    return false;
-  };
-  
-  // Case 1: Both anchors are horizontal (left/right)
-  if (isFromHorizontal && isToHorizontal) {
-    // Check if they're facing away from each other (optimal simple routing)
-    const fromGoingRight = fromPoint === 'right';
-    const toGoingRight = toPoint === 'right';
-    
-    if (fromGoingRight === toGoingRight) {
-      // Same direction - use simple 3-segment path
-      const midX = x1 + dx / 2;
-      return `M ${x1} ${y1} L ${midX} ${y1} L ${midX} ${y2} L ${x2} ${y2}`;
-    } else if (areFacingEachOther()) {
-      // Facing each other optimally - direct path with one turn
-      const midX = x1 + dx / 2;
-      return `M ${x1} ${y1} L ${midX} ${y1} L ${midX} ${y2} L ${x2} ${y2}`;
-    } else {
-      // Facing towards each other but overlapping - need to go around
-      const offset = Math.max(minSegment, Math.abs(dy) / 2 + 20);
-      const shouldGoAbove = dy > 0 ? false : true; // Go above if target is above, below if target is below
-      const routeY = shouldGoAbove ? Math.min(y1, y2) - offset : Math.max(y1, y2) + offset;
-      
-      const exitX = x1 + (fromGoingRight ? minSegment : -minSegment);
-      const entryX = x2 + (toGoingRight ? minSegment : -minSegment);
-      
-      return `M ${x1} ${y1} L ${exitX} ${y1} L ${exitX} ${routeY} L ${entryX} ${routeY} L ${entryX} ${y2} L ${x2} ${y2}`;
-    }
-  }
-  
-  // Case 2: Both anchors are vertical (top/bottom)
-  if (!isFromHorizontal && !isToHorizontal) {
-    const fromGoingDown = fromPoint === 'bottom';
-    const toGoingDown = toPoint === 'bottom';
-    
-    if (fromGoingDown === toGoingDown) {
-      // Same direction - use simple 3-segment path
-      const midY = y1 + dy / 2;
-      return `M ${x1} ${y1} L ${x1} ${midY} L ${x2} ${midY} L ${x2} ${y2}`;
-    } else if (areFacingEachOther()) {
-      // Facing each other optimally - direct path with one turn
-      const midY = y1 + dy / 2;
-      return `M ${x1} ${y1} L ${x1} ${midY} L ${x2} ${midY} L ${x2} ${y2}`;
-    } else {
-      // Facing towards each other but overlapping - need to go around
-      const offset = Math.max(minSegment, Math.abs(dx) / 2 + 20);
-      const shouldGoLeft = dx > 0 ? false : true;
-      const routeX = shouldGoLeft ? Math.min(x1, x2) - offset : Math.max(x1, x2) + offset;
-      
-      const exitY = y1 + (fromGoingDown ? minSegment : -minSegment);
-      const entryY = y2 + (toGoingDown ? minSegment : -minSegment);
-      
-      return `M ${x1} ${y1} L ${x1} ${exitY} L ${routeX} ${exitY} L ${routeX} ${entryY} L ${x2} ${entryY} L ${x2} ${y2}`;
-    }
-  }
-  
-  // Case 3: One horizontal, one vertical (most common case)
-  if (isFromHorizontal && !isToHorizontal) {
-    // From horizontal (left/right), to vertical (top/bottom)
-    const fromGoingRight = fromPoint === 'right';
-    const toGoingDown = toPoint === 'bottom';
-    
-    // Check if we can use simple L-shape
-    const canUseSimpleL = 
-      (fromGoingRight && dx > minSegment) || 
-      (!fromGoingRight && dx < -minSegment);
-    
-    if (canUseSimpleL) {
-      // Simple L-shape
-      return `M ${x1} ${y1} L ${x2} ${y1} L ${x2} ${y2}`;
-    } else {
-      // Need to extend and route around
-      const extendX = x1 + (fromGoingRight ? minSegment : -minSegment);
-      return `M ${x1} ${y1} L ${extendX} ${y1} L ${extendX} ${y2} L ${x2} ${y2}`;
-    }
-  }
-  
-  if (!isFromHorizontal && isToHorizontal) {
-    // From vertical (top/bottom), to horizontal (left/right)
-    const fromGoingDown = fromPoint === 'bottom';
-    const toGoingRight = toPoint === 'right';
-    
-    // Check if we can use simple L-shape
-    const canUseSimpleL = 
-      (fromGoingDown && dy > minSegment) || 
-      (!fromGoingDown && dy < -minSegment);
-    
-    if (canUseSimpleL) {
-      // Simple L-shape
-      return `M ${x1} ${y1} L ${x1} ${y2} L ${x2} ${y2}`;
-    } else {
-      // Need to extend and route around
-      const extendY = y1 + (fromGoingDown ? minSegment : -minSegment);
-      return `M ${x1} ${y1} L ${x1} ${extendY} L ${x2} ${extendY} L ${x2} ${y2}`;
-    }
-  }
-  
-  // Fallback to simple 3-segment path
-  const midX = x1 + dx / 2;
-  return `M ${x1} ${y1} L ${midX} ${y1} L ${midX} ${y2} L ${x2} ${y2}`;
+  return polylineToSvgPath(getOrthogonalPoints(x1, y1, x2, y2, fromPoint, toPoint));
 };
 
 /**
@@ -565,78 +443,167 @@ const ConnectionRenderer: React.FC<ConnectionRendererProps> = ({
   designGroups = [],
   groupDragState,
   activeConnectionIndex = null,
+  hoveredConnectionIndex = null,
+  editingConnectionIndex = null,
   onConnectionClick,
+  onConnectionDoubleClick,
+  onConnectionHover,
   highlightedIndices = null,
   stepMap = null,
   brokenIndices = null,
   mitigatedIndices = null,
   forceLinePattern = null,
+  labelMode = 'all',
+  isDarkMode = true,
 }) => {
-  
-  const renderConnectionComponent = (conn: Connection, index: number) => {
-    // All the logic from the original .map() callback
+  // Precompute static geometry + collision-free label layouts WITHOUT depending on
+  // hover/selection/editing state so hovering or clicking NEVER shifts or flickers labels.
+  const baseConnections = useMemo(() => {
+    const geomList = connections.map((conn, index) => {
+      const fromName = typeof conn.from === 'string' ? conn.from : conn.from.name;
+      const toName = typeof conn.to === 'string' ? conn.to : conn.to.name;
+      const fromObj = objects.find((o) => o.name === fromName);
+      const toObj = objects.find((o) => o.name === toName);
+      const resolvedAnchors = resolveRenderAnchors(fromObj, toObj, conn.fromPoint, conn.toPoint, objects);
 
-        // Extract from and to names
-        const fromName = typeof conn.from === 'string' ? conn.from : conn.from.name;
-        const toName = typeof conn.to === 'string' ? conn.to : conn.to.name;
+      const connectionType = (conn.connectionType as ConnectionType) || ConnectionType.DEFAULT;
+      const typeDefinition = getConnectionTypeDefinition(connectionType);
+      const defaultStyle = typeDefinition?.defaultStyle || getDefaultStyleForType(ConnectionType.DEFAULT);
 
-        const fromObj = objects.find(o => o.name === fromName);
-        const toObj = objects.find(o => o.name === toName);
-        const resolvedAnchors = resolveRenderAnchors(fromObj, toObj, conn.fromPoint, conn.toPoint, objects);
+      const borderColor = conn.uidata?.borderColor || defaultStyle.borderColor;
+      const borderThickness = conn.uidata?.borderThickness || defaultStyle.borderThickness;
+      const borderStyle = conn.uidata?.borderStyle || defaultStyle.borderStyle;
+      const arrowType = conn.uidata?.arrowType || defaultStyle.arrowType;
+      const linePattern = conn.uidata?.linePattern || defaultStyle.linePattern;
+      const effectiveLinePattern = (forceLinePattern || linePattern || 'orthogonal') as
+        | 'orthogonal'
+        | 'curved'
+        | 'stepped'
+        | 'straight';
+      const dashArray = getBorderDashArray(borderStyle);
 
-        // Determine connection type and get default styles
-        const connectionType = (conn.connectionType as ConnectionType) || ConnectionType.DEFAULT;
-        const typeDefinition = getConnectionTypeDefinition(connectionType);
-        const defaultStyle = typeDefinition?.defaultStyle || getDefaultStyleForType(ConnectionType.DEFAULT);
+      const fromAnchorPos = getAnchorPosition(fromName, resolvedAnchors.fromPoint, objects, groupDragState);
+      const toAnchorPos = getAnchorPosition(toName, resolvedAnchors.toPoint, objects, groupDragState);
+      const anchorDistance = Math.hypot(toAnchorPos.x - fromAnchorPos.x, toAnchorPos.y - fromAnchorPos.y);
+      const toClearance = getAdaptiveExteriorClearance(toObj, anchorDistance, borderThickness);
+      const fromPos = fromAnchorPos;
+      const toPos = getExteriorAnchorPosition(toAnchorPos, resolvedAnchors.toPoint, toClearance);
+      const angle = getAngle(fromPos.x, fromPos.y, toPos.x, toPos.y);
+      const stepNum = stepMap ? stepMap[index] : undefined;
 
-        // Merge default styles with custom uidata styles
-        const borderColor = conn.uidata?.borderColor || defaultStyle.borderColor;
-        const borderThickness = conn.uidata?.borderThickness || defaultStyle.borderThickness;
-        const borderStyle = conn.uidata?.borderStyle || defaultStyle.borderStyle;
-        const arrowType = conn.uidata?.arrowType || defaultStyle.arrowType;
-        const linePattern = conn.uidata?.linePattern || defaultStyle.linePattern;
-        const dashArray = getBorderDashArray(borderStyle);
+      return {
+        conn,
+        index,
+        fromName,
+        toName,
+        resolvedAnchors,
+        borderColor,
+        borderThickness,
+        arrowType,
+        effectiveLinePattern,
+        dashArray,
+        fromAnchorPos,
+        toAnchorPos,
+        fromPos,
+        toPos,
+        angle,
+        stepNum,
+      };
+    });
 
-        // Get anchor positions (with group drag offset applied) and push into exterior space
-        const fromAnchorPos = getAnchorPosition(fromName, resolvedAnchors.fromPoint, objects, groupDragState);
-        const toAnchorPos = getAnchorPosition(toName, resolvedAnchors.toPoint, objects, groupDragState);
-        const anchorDistance = Math.hypot(toAnchorPos.x - fromAnchorPos.x, toAnchorPos.y - fromAnchorPos.y);
-        const fromClearance = getAdaptiveExteriorClearance(fromObj, anchorDistance, borderThickness);
-        const toClearance = getAdaptiveExteriorClearance(toObj, anchorDistance, borderThickness);
-        const fromPos = fromAnchorPos;
-        const toPos = getExteriorAnchorPosition(toAnchorPos, resolvedAnchors.toPoint, toClearance);
+    const layoutInputs: ConnectionLayoutInput[] = geomList.map((g) => ({
+      index: g.index,
+      fromName: g.fromName,
+      toName: g.toName,
+      fromPos: g.fromPos,
+      toPos: g.toPos,
+      fromPoint: g.resolvedAnchors.fromPoint,
+      toPoint: g.resolvedAnchors.toPoint,
+      linePattern: g.effectiveLinePattern,
+      label: g.conn.name || '',
+      stepNum: g.stepNum,
+      // Always keep consistent 2-line wrapping geometry so hover/click never causes jitter or reflow
+      isExpanded: false,
+      isHidden: false,
+    }));
 
-        const angle = getAngle(fromPos.x, fromPos.y, toPos.x, toPos.y);
-        const midpoint = getMidpoint(fromPos.x, fromPos.y, toPos.x, toPos.y);
+    const labelLayouts = computeConnectionLabelLayouts(layoutInputs, objects, designGroups);
+    return geomList.map((g) => ({
+      ...g,
+      labelLayout: labelLayouts.get(g.index)!,
+    }));
+  }, [
+    connections,
+    objects,
+    designGroups,
+    groupDragState,
+    stepMap,
+    forceLinePattern,
+  ]);
 
-        // --- BEGIN: Calculate label offset for multiple connections ---
-        const labelOffset = { x: 0, y: 0 };
-        const siblingConnections = connections.filter(
-          (c) =>
-            c.name &&
-            (((typeof c.from === 'string' ? c.from : c.from.name) === fromName && (typeof c.to === 'string' ? c.to : c.to.name) === toName) ||
-              ((typeof c.from === 'string' ? c.from : c.from.name) === toName && (typeof c.to === 'string' ? c.to : c.to.name) === fromName))
-        );
+  const preparedConnections = useMemo(() => {
+    return baseConnections.map((g) => {
+      const isActive = activeConnectionIndex === g.index;
+      const isHovered = hoveredConnectionIndex === g.index;
+      const isFlowHighlighted = highlightedIndices ? highlightedIndices.has(g.index) : false;
+      const isBroken = brokenIndices ? brokenIndices.has(g.index) : false;
+      const isMitigated = mitigatedIndices ? mitigatedIndices.has(g.index) : false;
 
-        if (siblingConnections.length > 1) {
-          const siblingIndex = siblingConnections.findIndex(c => c === conn);
-          const perpAngle = angle + Math.PI / 2;
-          const isHorizontalish = Math.abs(Math.cos(angle)) > 0.7071; // cos(45deg)
+      const showLabel =
+        labelMode === 'all' ||
+        isActive ||
+        isHovered ||
+        isFlowHighlighted ||
+        isBroken ||
+        isMitigated ||
+        Boolean(g.stepNum);
 
-          const offsetDistance = isHorizontalish
-            ? 22 // Stack vertically for horizontal-ish lines (based on label height)
-            : 90; // Stack horizontally for vertical-ish lines (based on typical label width)
+      return {
+        ...g,
+        isActive,
+        isHovered,
+        isFlowHighlighted,
+        isBroken,
+        isMitigated,
+        showLabel,
+      };
+    });
+  }, [
+    baseConnections,
+    activeConnectionIndex,
+    hoveredConnectionIndex,
+    highlightedIndices,
+    brokenIndices,
+    mitigatedIndices,
+    labelMode,
+  ]);
 
-          const totalSpread = (siblingConnections.length - 1) * offsetDistance;
-          const currentOffset = siblingIndex * offsetDistance - totalSpread / 2;
-
-          labelOffset.x = Math.cos(perpAngle) * currentOffset;
-          labelOffset.y = Math.sin(perpAngle) * currentOffset;
-        }
-        // --- END: Calculate label offset ---
-
-        // Default to orthogonal (90-degree corners) for professional appearance
-        const effectiveLinePattern = forceLinePattern || linePattern || 'orthogonal';
+  const renderConnectionComponent = (prepared: (typeof preparedConnections)[number]) => {
+    const {
+      conn,
+      index,
+      fromName,
+      toName,
+      resolvedAnchors,
+      borderColor,
+      borderThickness,
+      arrowType,
+      effectiveLinePattern,
+      dashArray,
+      fromAnchorPos,
+      toAnchorPos,
+      fromPos,
+      toPos,
+      angle,
+      isActive,
+      isHovered,
+      isFlowHighlighted,
+      isBroken,
+      isMitigated,
+      stepNum,
+      showLabel,
+      labelLayout,
+    } = prepared;
 
         // Calculate path data based on line pattern (used for highlight and hit area)
         const getPathData = (): string => {
@@ -653,7 +620,9 @@ const ConnectionRenderer: React.FC<ConnectionRendererProps> = ({
           if (effectiveLinePattern === 'stepped') {
             return getSteppedPath(fromPos.x, fromPos.y, toPos.x, toPos.y);
           }
-          // orthogonal or straight
+          if (effectiveLinePattern === 'straight') {
+            return `M ${fromPos.x} ${fromPos.y} L ${toPos.x} ${toPos.y}`;
+          }
           return getOrthogonalPath(
             fromPos.x,
             fromPos.y,
@@ -670,14 +639,6 @@ const ConnectionRenderer: React.FC<ConnectionRendererProps> = ({
         const renderConnection = () => {
           // Handle different line patterns
           if (effectiveLinePattern === 'curved') {
-            const pathData = getSmoothCurvedPathWithAnchors(
-              fromPos.x,
-              fromPos.y,
-              toPos.x,
-              toPos.y,
-              resolvedAnchors.fromPoint,
-              resolvedAnchors.toPoint
-            );
             const targetArrowPoints = [toPos.x, toPos.y, toAnchorPos.x, toAnchorPos.y];
             const sourceArrowPoints = getDirectionalArrowPoints(fromAnchorPos, resolvedAnchors.fromPoint, 'out-of-source', 18, 0);
             
@@ -688,7 +649,7 @@ const ConnectionRenderer: React.FC<ConnectionRendererProps> = ({
                 stroke={borderColor}
                 strokeWidth={borderThickness}
                 dash={dashArray}
-                opacity={0.8}
+                opacity={isHovered || isActive ? 1 : 0.85}
               />
             );
 
@@ -753,7 +714,6 @@ const ConnectionRenderer: React.FC<ConnectionRendererProps> = ({
           }
 
           if (effectiveLinePattern === 'stepped') {
-            const pathData = getSteppedPath(fromPos.x, fromPos.y, toPos.x, toPos.y);
             const targetArrowPoints = [toPos.x, toPos.y, toAnchorPos.x, toAnchorPos.y];
             return (
               <Group key={`connection-${index}`}>
@@ -762,7 +722,7 @@ const ConnectionRenderer: React.FC<ConnectionRendererProps> = ({
                   stroke={borderColor}
                   strokeWidth={borderThickness}
                   dash={dashArray}
-                  opacity={0.8}
+                  opacity={isHovered || isActive ? 1 : 0.85}
                 />
                 {arrowType === 'filled' && (
                   <Arrow
@@ -778,25 +738,15 @@ const ConnectionRenderer: React.FC<ConnectionRendererProps> = ({
             );
           }
 
-          // Use orthogonal routing (90-degree corners) by default or when explicitly set
-          if (effectiveLinePattern === 'orthogonal' || effectiveLinePattern === 'straight') {
-            const pathData = getOrthogonalPath(
-              fromPos.x, 
-              fromPos.y, 
-              toPos.x, 
-              toPos.y,
-              resolvedAnchors.fromPoint,
-              resolvedAnchors.toPoint
-            );
-            
-            // Render the orthogonal path
+          // Orthogonal routing (90-degree corners)
+          if (effectiveLinePattern === 'orthogonal') {
             const basePath = (
               <Path
                 data={pathData}
                 stroke={borderColor}
                 strokeWidth={borderThickness}
                 dash={dashArray}
-                opacity={0.8}
+                opacity={isHovered || isActive ? 1 : 0.85}
                 lineCap="round"
                 lineJoin="round"
               />
@@ -850,27 +800,26 @@ const ConnectionRenderer: React.FC<ConnectionRendererProps> = ({
                 </Group>
               );
             } else if (arrowType === 'diamond' || arrowType === 'hollow-diamond') {
-              // Calculate angle and offset position based on fromPoint direction for orthogonal paths
               let diamondAngle = 0;
               let diamondX = fromPos.x;
               let diamondY = fromPos.y;
-              const diamondOffset = 10; // Offset to position diamond outside the object
+              const diamondOffset = 10;
               
               switch (resolvedAnchors.fromPoint) {
                 case 'right':
-                  diamondAngle = Math.PI / 2; // pointing right
+                  diamondAngle = Math.PI / 2;
                   diamondX += diamondOffset;
                   break;
                 case 'left':
-                  diamondAngle = -Math.PI / 2; // pointing left
+                  diamondAngle = -Math.PI / 2;
                   diamondX -= diamondOffset;
                   break;
                 case 'bottom':
-                  diamondAngle = Math.PI; // pointing down
+                  diamondAngle = Math.PI;
                   diamondY += diamondOffset;
                   break;
                 case 'top':
-                  diamondAngle = 0; // pointing up
+                  diamondAngle = 0;
                   diamondY -= diamondOffset;
                   break;
               }
@@ -881,27 +830,26 @@ const ConnectionRenderer: React.FC<ConnectionRendererProps> = ({
                 </Group>
               );
             } else if (arrowType === 'hollow-triangle') {
-              // Calculate angle and offset position based on toPoint direction for orthogonal paths
               let triangleAngle = 0;
               let triangleX = toPos.x;
               let triangleY = toPos.y;
-              const triangleOffset = 2; // Offset to position triangle outside the object
+              const triangleOffset = 2;
               
               switch (resolvedAnchors.toPoint) {
                 case 'right':
-                  triangleAngle = -Math.PI / 2; // pointing left (into right side)
+                  triangleAngle = -Math.PI / 2;
                   triangleX += triangleOffset;
                   break;
                 case 'left':
-                  triangleAngle = Math.PI / 2; // pointing right (into left side)
+                  triangleAngle = Math.PI / 2;
                   triangleX -= triangleOffset;
                   break;
                 case 'bottom':
-                  triangleAngle = Math.PI; // pointing up (into bottom side)
+                  triangleAngle = Math.PI;
                   triangleY += triangleOffset;
                   break;
                 case 'top':
-                  triangleAngle = Math.PI; // pointing down (into top side)
+                  triangleAngle = Math.PI;
                   triangleY -= triangleOffset;
                   break;
               }
@@ -920,73 +868,68 @@ const ConnectionRenderer: React.FC<ConnectionRendererProps> = ({
             );
           }
 
-          // Legacy: Handle different arrow types with straight lines (deprecated)
+          // Straight line routing
           switch (arrowType) {
             case 'diamond':
-              // Composition: filled diamond at source
               return (
                 <Group key={`connection-${index}`}>
                   <Line
-                    points={[fromPos.x, fromPos.y, toPos.x, toPos.y]}
+                    points={[fromPos.x, fromPos.y, toAnchorPos.x, toAnchorPos.y]}
                     stroke={borderColor}
                     strokeWidth={borderThickness}
                     dash={dashArray}
-                    opacity={0.8}
+                    opacity={isHovered || isActive ? 1 : 0.85}
                   />
                   {renderDiamond(fromPos.x, fromPos.y, angle, true, borderColor)}
                 </Group>
               );
 
             case 'hollow-diamond':
-              // Aggregation: hollow diamond at source
               return (
                 <Group key={`connection-${index}`}>
                   <Line
-                    points={[fromPos.x, fromPos.y, toPos.x, toPos.y]}
+                    points={[fromPos.x, fromPos.y, toAnchorPos.x, toAnchorPos.y]}
                     stroke={borderColor}
                     strokeWidth={borderThickness}
                     dash={dashArray}
-                    opacity={0.8}
+                    opacity={isHovered || isActive ? 1 : 0.85}
                   />
                   {renderDiamond(fromPos.x, fromPos.y, angle, false, borderColor)}
                 </Group>
               );
 
             case 'hollow-triangle':
-              // Generalization/Inheritance: hollow triangle at target
               return (
                 <Group key={`connection-${index}`}>
                   <Line
-                    points={[fromPos.x, fromPos.y, toPos.x, toPos.y]}
+                    points={[fromPos.x, fromPos.y, toAnchorPos.x, toAnchorPos.y]}
                     stroke={borderColor}
                     strokeWidth={borderThickness}
                     dash={dashArray}
-                    opacity={0.8}
+                    opacity={isHovered || isActive ? 1 : 0.85}
                   />
-                  {renderHollowTriangle(toPos.x, toPos.y, angle, borderColor)}
+                  {renderHollowTriangle(toAnchorPos.x, toAnchorPos.y, angle, borderColor)}
                 </Group>
               );
 
             case 'double':
-              // Bidirectional: arrows at both ends
               return renderBidirectionalArrow(
-                [fromPos.x, fromPos.y, toPos.x, toPos.y],
+                [fromPos.x, fromPos.y, toAnchorPos.x, toAnchorPos.y],
                 borderColor,
                 borderThickness,
                 dashArray
               );
 
             case 'open':
-              // Open arrow (not filled)
               return (
                 <Arrow
                   key={`connection-${index}`}
-                  points={[fromPos.x, fromPos.y, toPos.x, toPos.y]}
+                  points={[fromPos.x, fromPos.y, toAnchorPos.x, toAnchorPos.y]}
                   stroke={borderColor}
                   strokeWidth={borderThickness}
                   fill="transparent"
                   dash={dashArray}
-                  opacity={0.8}
+                  opacity={isHovered || isActive ? 1 : 0.85}
                   pointerLength={10}
                   pointerWidth={10}
                 />
@@ -994,16 +937,15 @@ const ConnectionRenderer: React.FC<ConnectionRendererProps> = ({
 
             case 'filled':
             default:
-              // Standard filled arrow
               return (
                 <Arrow
                   key={`connection-${index}`}
-                  points={[fromPos.x, fromPos.y, toPos.x, toPos.y]}
+                  points={[fromPos.x, fromPos.y, toAnchorPos.x, toAnchorPos.y]}
                   stroke={borderColor}
                   strokeWidth={borderThickness}
                   fill={borderColor}
                   dash={dashArray}
-                  opacity={0.8}
+                  opacity={isHovered || isActive ? 1 : 0.85}
                   pointerLength={10}
                   pointerWidth={10}
                 />
@@ -1011,61 +953,104 @@ const ConnectionRenderer: React.FC<ConnectionRendererProps> = ({
           }
         };
 
-        const isActive = activeConnectionIndex === index;
         const isFlowFiltered = highlightedIndices !== null;
-        const isFlowHighlighted = isFlowFiltered ? highlightedIndices.has(index) : false;
-        const isBroken = brokenIndices ? brokenIndices.has(index) : false;
-        const isMitigated = mitigatedIndices ? mitigatedIndices.has(index) : false;
-        const stepNum = stepMap ? stepMap[index] : undefined;
         let isDimmed = false;
 
-        if (isFlowFiltered && !isFlowHighlighted && !isActive) {
+        if (isFlowFiltered && !isFlowHighlighted && !isActive && !isHovered) {
           isDimmed = true;
-        } else if ((brokenIndices || mitigatedIndices) && !isBroken && !isMitigated && !isActive) {
+        } else if ((brokenIndices || mitigatedIndices) && !isBroken && !isMitigated && !isActive && !isHovered) {
           isDimmed = true;
         } else if (activeConnectionIndex !== null && !isActive) {
-          // Dim connections only if they are siblings of the active connection
           const activeConn = connections[activeConnectionIndex];
           if (activeConn) {
             const activeFromName = typeof activeConn.from === 'string' ? activeConn.from : activeConn.from.name;
             const activeToName = typeof activeConn.to === 'string' ? activeConn.to : activeConn.to.name;
-
             const isSiblingOfActive =
               (fromName === activeFromName && toName === activeToName) ||
               (fromName === activeToName && toName === activeFromName);
-
             if (isSiblingOfActive) isDimmed = true;
           }
         }
 
+        const pillFill = isActive
+          ? 'rgba(13, 148, 136, 0.96)'
+          : isHovered
+            ? isDarkMode
+              ? 'rgba(15, 23, 42, 0.98)'
+              : 'rgba(255, 255, 255, 0.98)'
+            : isDarkMode
+              ? 'rgba(15, 23, 42, 0.9)'
+              : 'rgba(255, 255, 255, 0.94)';
+
+        const pillStroke = isActive
+          ? '#2dd4bf'
+          : isHovered
+            ? borderColor || '#2dd4bf'
+            : isDarkMode
+              ? 'rgba(148, 163, 184, 0.42)'
+              : 'rgba(148, 163, 184, 0.6)';
+
+        const textFill =
+          isActive || isFlowHighlighted
+            ? '#ffffff'
+            : isDarkMode
+              ? '#f1f5f9'
+              : '#0f172a';
+
         return (
-          <Group 
+          <Group
             key={`connection-wrapper-${index}`}
-            onClick={() => onConnectionClick?.(index)}
-            onTap={() => onConnectionClick?.(index)}
+            onClick={(e) => {
+              e.cancelBubble = true;
+              onConnectionClick?.(index);
+            }}
+            onTap={(e) => {
+              e.cancelBubble = true;
+              onConnectionClick?.(index);
+            }}
+            onDblClick={(e) => {
+              e.cancelBubble = true;
+              onConnectionDoubleClick?.(index, { x: labelLayout.x, y: labelLayout.y });
+            }}
+            onDblTap={(e) => {
+              e.cancelBubble = true;
+              onConnectionDoubleClick?.(index, { x: labelLayout.x, y: labelLayout.y });
+            }}
+            onMouseEnter={(e) => {
+              const container = e.target.getStage()?.container();
+              if (container) container.style.cursor = 'pointer';
+              onConnectionHover?.(index);
+            }}
+            onMouseLeave={(e) => {
+              const container = e.target.getStage()?.container();
+              if (container) container.style.cursor = '';
+              onConnectionHover?.(null);
+            }}
             opacity={isDimmed ? (isFlowFiltered ? 0.12 : 0.25) : 1}
           >
-            {/* Flow walkthrough / Outage simulation highlight path */}
-            {(isActive || isFlowHighlighted || isBroken || isMitigated) && (
-              <Path
-                data={pathData}
-                stroke={
-                  isBroken
-                    ? '#EF4444'
-                    : isMitigated
-                      ? '#F59E0B'
-                      : isFlowHighlighted
+            {/* Active / hover / flow walkthrough / outage highlight halo (always mounted with listening=false to avoid Konva child-index churn on hover) */}
+            <Path
+              visible={isActive || isHovered || isFlowHighlighted || isBroken || isMitigated}
+              listening={false}
+              data={pathData}
+              stroke={
+                isBroken
+                  ? '#EF4444'
+                  : isMitigated
+                    ? '#F59E0B'
+                    : isFlowHighlighted
+                      ? '#14B8A6'
+                      : isActive
                         ? '#14B8A6'
-                        : '#3B82F6'
-                }
-                strokeWidth={(borderThickness || 2) + (isBroken || isFlowHighlighted ? 5 : 6)}
-                dash={isBroken || isMitigated ? [8, 5] : undefined}
-                opacity={isBroken ? 0.85 : isFlowHighlighted ? 0.55 : 0.4}
-                lineCap="round"
-                lineJoin="round"
-              />
-            )}
-            {/* Invisible hit area for easier clicking - follows actual path shape */}
+                        : borderColor || '#38BDF8'
+              }
+              strokeWidth={(borderThickness || 2) + (isBroken || isFlowHighlighted ? 5 : isActive ? 5 : 4)}
+              dash={isBroken || isMitigated ? [8, 5] : undefined}
+              opacity={isBroken ? 0.85 : isFlowHighlighted ? 0.55 : isActive ? 0.42 : 0.25}
+              lineCap="round"
+              lineJoin="round"
+            />
+            {/* Invisible hit area for easier clicking & double-clicking along the path */}
             <Path
               data={pathData}
               stroke="transparent"
@@ -1073,92 +1058,40 @@ const ConnectionRenderer: React.FC<ConnectionRendererProps> = ({
               hitStrokeWidth={20}
             />
             {renderConnection()}
-            {/* Render connection label at midpoint with background */}
-            {conn.name && (() => {
-              const isActive = activeConnectionIndex === index;
-              const MAX_LABEL_LEN = 26;
-              const displayLabel =
-                isActive || conn.name.length <= MAX_LABEL_LEN
-                  ? conn.name
-                  : `${conn.name.slice(0, MAX_LABEL_LEN - 1).trimEnd()}…`;
-              const estWidth = displayLabel.length * 5.6 + 10;
-              const estHeight = 18;
-              let lx = midpoint.x + labelOffset.x;
-              let ly = midpoint.y + labelOffset.y;
-              if (
-                resolvedAnchors.fromPoint === 'right' &&
-                resolvedAnchors.toPoint === 'right'
-              ) {
-                const dist = Math.hypot(toPos.x - fromPos.x, toPos.y - fromPos.y);
-                const bow = Math.min(Math.max(dist * 0.2, 18), 48) + Math.min(Math.max(dist * 0.35, 32), 140) * 0.75;
-                lx = Math.max(fromPos.x, toPos.x) + bow;
-              }
-
-              // Nudge label away from any node bounding box it would cover
-              for (const obj of objects) {
-                if (obj.type === 'line' || obj.type === 'arrow') continue;
-                const pad = 10;
-                const ox1 = obj.x - pad;
-                const oy1 = obj.y - pad;
-                const ox2 = obj.x + obj.width + pad;
-                const oy2 = obj.y + obj.height + pad;
-                const lx1 = lx - estWidth / 2;
-                const lx2 = lx + estWidth / 2;
-                const ly1 = ly - estHeight / 2;
-                const ly2 = ly + estHeight / 2;
-                if (lx2 > ox1 && lx1 < ox2 && ly2 > oy1 && ly1 < oy2) {
-                  const pushRight = ox2 + estWidth / 2 + 6 - lx;
-                  const pushLeft = lx - (ox1 - estWidth / 2 - 6);
-                  lx += pushRight <= pushLeft ? pushRight : -pushLeft;
-                }
-              }
-
-              // Also nudge label away from group header pills
-              for (const g of designGroups) {
-                const gx = g.x ?? g.uidata?.x;
-                const gy = g.y ?? g.uidata?.y;
-                if (typeof gx !== 'number' || typeof gy !== 'number') continue;
-                const hx1 = gx - 6;
-                const hy1 = gy - 32;
-                const hx2 = gx + 210;
-                const hy2 = gy + 10;
-                const lx1 = lx - estWidth / 2;
-                const lx2 = lx + estWidth / 2;
-                const ly1 = ly - estHeight / 2;
-                const ly2 = ly + estHeight / 2;
-                if (lx2 > hx1 && lx1 < hx2 && ly2 > hy1 && ly1 < hy2) {
-                  ly = hy2 + estHeight / 2 + 8;
-                }
-              }
-
-              return (
-                <Label
-                  x={lx}
-                  y={ly}
-                  offset={{
-                    x: estWidth / 2,
-                    y: estHeight / 2,
-                  }}
-                >
-                  <Tag
-                    fill={isActive ? 'rgba(13, 148, 136, 0.95)' : 'rgba(15, 23, 42, 0.88)'}
-                    stroke={isActive ? '#2dd4bf' : 'rgba(148, 163, 184, 0.45)'}
-                    strokeWidth={1}
-                    cornerRadius={4}
-                  />
-                  <Text
-                    text={stepNum ? `${stepNum}. ${displayLabel}` : displayLabel}
-                    fontSize={10}
-                    fontFamily="Inter, system-ui, sans-serif"
-                    padding={4}
-                    fill={isActive || isFlowHighlighted ? '#ffffff' : '#e2e8f0'}
-                  />
-                </Label>
-              );
-            })()}
+            {/* Path-accurate, collision-free wrapped label */}
+            {showLabel && conn.name?.trim() && editingConnectionIndex !== index && labelLayout.text && (
+              <Label
+                x={labelLayout.x}
+                y={labelLayout.y}
+                offset={{
+                  x: labelLayout.width / 2,
+                  y: labelLayout.height / 2,
+                }}
+              >
+                <Tag
+                  fill={pillFill}
+                  stroke={pillStroke}
+                  strokeWidth={1.25}
+                  cornerRadius={6}
+                  shadowColor={isDarkMode ? 'rgba(0,0,0,0.45)' : 'rgba(15,23,42,0.12)'}
+                  shadowBlur={4}
+                  shadowOffsetY={1}
+                />
+                <Text
+                  text={labelLayout.text}
+                  fontSize={LABEL_FONT_SIZE}
+                  fontStyle="500"
+                  fontFamily="Inter, system-ui, sans-serif"
+                  lineHeight={1.25}
+                  align="center"
+                  padding={5}
+                  fill={textFill}
+                />
+              </Label>
+            )}
             {/* Numbered step circle when edge has no label during flow walkthrough */}
-            {!conn.name && stepNum && (
-              <Group x={midpoint.x} y={midpoint.y} listening={false}>
+            {!conn.name?.trim() && stepNum && (
+              <Group x={labelLayout.x} y={labelLayout.y} listening={false}>
                 <Circle x={0} y={0} radius={11} fill="#0D9488" stroke="#FFFFFF" strokeWidth={1.5} />
                 <Text
                   x={-11}
@@ -1176,20 +1109,11 @@ const ConnectionRenderer: React.FC<ConnectionRendererProps> = ({
         );
   };
 
-  // Separate active connection to render it last (on top)
-  const activeConnection = activeConnectionIndex !== null ? connections[activeConnectionIndex] : null;
-
+  // Keep stable React tree order on hover so Konva never unmounts/remounts <Group>
+  // (which previously caused mouseenter/mouseleave flicker loops).
   return (
     <>
-      {/* Render all inactive connections first */}
-      {connections.map((conn, index) => {
-        if (index === activeConnectionIndex) return null;
-        return renderConnectionComponent(conn, index);
-      })}
-      {/* Render the active connection last so it appears on top */}
-      {activeConnection && activeConnectionIndex !== null &&
-        renderConnectionComponent(activeConnection, activeConnectionIndex)
-      }
+      {preparedConnections.map((prepared) => renderConnectionComponent(prepared))}
     </>
   );
 };
