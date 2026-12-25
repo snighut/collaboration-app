@@ -100,6 +100,44 @@ function fmtUsd(value: number): string {
   });
 }
 
+interface PolicyMeta {
+  policyId: string;
+  strategyType: 'ROTATION_20D' | 'SWING_BASELINE';
+  usesSpy200Overlay: boolean;
+  topK: number | null;
+  rebalanceIntervalDays: number | null;
+  lastFilledOrderAt: string | null;
+  nextRebalanceInDays: number | null;
+  rebalanceDue: boolean;
+}
+
+const POLICY_OPTIONS = [
+  {
+    id: 'rotation-top6-20d-spy200',
+    label: '20d Top-6 Rotation + SPY200 Bear Overlay (Recommended — 2.33 PF, 14.6% MaxDD)',
+    defaultName: 'Top-6 Rotation (HL+Flow+SPY200)',
+    defaultMaxPositionPct: 0.2,
+  },
+  {
+    id: 'rotation-top6-20d',
+    label: '20d Top-6 Rotation — High/Low + Order Flow (4y +151%, 2.87 PF)',
+    defaultName: 'Top-6 Rotation (HL+Flow)',
+    defaultMaxPositionPct: 0.2,
+  },
+  {
+    id: 'baseline-v1',
+    label: 'Baseline v1 Swing (-8% Stop / +18% TP + Falling-Knife)',
+    defaultName: 'Baseline High/Low + Flow Bot',
+    defaultMaxPositionPct: 0.1,
+  },
+] as const;
+
+function formatPolicyBadge(policyId: string): string {
+  if (policyId === 'rotation-top6-20d-spy200') return '20d Top-6 + SPY200';
+  if (policyId === 'rotation-top6-20d') return '20d Top-6 Rotation';
+  return policyId;
+}
+
 export default function PaperTradingPanel({
   tickers,
   activePortfolioId,
@@ -111,7 +149,9 @@ export default function PaperTradingPanel({
   const [recentOrders, setRecentOrders] = useState<PaperOrder[]>([]);
   const [recentEpisodes, setRecentEpisodes] = useState<RlEpisode[]>([]);
   const [metrics, setMetrics] = useState<PortfolioMetrics | null>(null);
-  const [newName, setNewName] = useState('Baseline High/Low + Flow Bot');
+  const [policyMeta, setPolicyMeta] = useState<PolicyMeta | null>(null);
+  const [newPolicyId, setNewPolicyId] = useState<string>('rotation-top6-20d-spy200');
+  const [newName, setNewName] = useState('Top-6 Rotation (HL+Flow+SPY200)');
   const [newCash, setNewCash] = useState('100000');
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -149,6 +189,7 @@ export default function PaperTradingPanel({
       setOpenPositions(Array.isArray(data?.details?.openPositions) ? data.details.openPositions : []);
       setRecentOrders(Array.isArray(data?.details?.recentOrders) ? data.details.recentOrders : []);
       setRecentEpisodes(Array.isArray(data?.details?.recentEpisodes) ? data.details.recentEpisodes : []);
+      setPolicyMeta(data?.details?.policyMeta ?? null);
       setMetrics(data?.metrics ?? null);
     } catch {
       // ignore transient error
@@ -169,16 +210,18 @@ export default function PaperTradingPanel({
     setStatusMessage(null);
     try {
       const startingCash = Number(newCash) || 100_000;
+      const selectedOpt =
+        POLICY_OPTIONS.find((opt) => opt.id === newPolicyId) ?? POLICY_OPTIONS[0];
       const res = await fetch('/api/stock/paper', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           action: 'createPortfolio',
           payload: {
-            name: newName.trim() || 'Baseline High/Low + Flow Bot',
-            policyId: 'baseline-v1',
+            name: newName.trim() || selectedOpt.defaultName,
+            policyId: selectedOpt.id,
             startingCash,
-            maxPositionPct: 0.1,
+            maxPositionPct: selectedOpt.defaultMaxPositionPct,
             maxDailyLossPct: 0.03,
             allowOptions: false,
           },
@@ -188,7 +231,9 @@ export default function PaperTradingPanel({
       if (!res.ok) {
         throw new Error(payload?.message || payload?.error || 'Failed to create portfolio');
       }
-      setStatusMessage(`Created synthetic portfolio "${payload.name}" with ${fmtUsd(payload.startingCash)}.`);
+      setStatusMessage(
+        `Created synthetic portfolio "${payload.name}" [${formatPolicyBadge(payload.policyId)}] with ${fmtUsd(payload.startingCash)}.`,
+      );
       await loadPortfolios();
       onSelectPortfolio(payload.id);
     } catch (err) {
@@ -198,7 +243,7 @@ export default function PaperTradingPanel({
     }
   };
 
-  const handleRunPolicyStep = async () => {
+  const handleRunPolicyStep = async (forceRebalance = false) => {
     if (!activePortfolioId) return;
     setIsBusy(true);
     setError(null);
@@ -210,7 +255,7 @@ export default function PaperTradingPanel({
         body: JSON.stringify({
           action: 'runStep',
           portfolioId: activePortfolioId,
-          payload: { symbols: tickers },
+          payload: { symbols: tickers, forceRebalance },
         }),
       });
       const payload = await res.json().catch(() => ({}));
@@ -220,7 +265,16 @@ export default function PaperTradingPanel({
       const summary = Array.isArray(payload.actions)
         ? payload.actions.map((a: any) => `${a.symbol}: ${a.action}`).join(' • ')
         : 'Completed step';
-      setStatusMessage(`Baseline v1 policy step finished — ${summary || 'No new trades triggered'}`);
+      const regimeNote = payload?.regime?.usesSpy200Overlay
+        ? ` | SPY200: ${payload.regime.spyAboveSma200 ? 'BULL (100%)' : 'BEAR (50% Cash)'}`
+        : '';
+      const cadenceNote =
+        payload?.rebalanceExecuted === false
+          ? ` | M2M only (next rotation in ${payload.nextRebalanceInDays}d)`
+          : '';
+      setStatusMessage(
+        `[${formatPolicyBadge(payload.policyId || 'baseline-v1')}] step finished${regimeNote}${cadenceNote} — ${summary || 'No new trades triggered'}`,
+      );
       await Promise.all([loadPortfolios(), loadActiveDetails()]);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Policy step failed');
@@ -289,7 +343,7 @@ export default function PaperTradingPanel({
               >
                 {portfolios.map((p) => (
                   <option key={p.id} value={p.id}>
-                    {p.name} ({fmtUsd(p.estimatedEquity)})
+                    {p.name} [{formatPolicyBadge(p.policyId)}] ({fmtUsd(p.estimatedEquity)})
                   </option>
                 ))}
               </select>
@@ -298,13 +352,27 @@ export default function PaperTradingPanel({
             {activePortfolioId && (
               <>
                 <button
-                  onClick={handleRunPolicyStep}
+                  onClick={() => handleRunPolicyStep(false)}
                   disabled={isBusy}
                   className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-xs font-semibold"
                 >
                   <Play size={13} />
-                  {isBusy ? 'Running...' : 'Step Baseline v1 Policy'}
+                  {isBusy
+                    ? 'Running...'
+                    : policyMeta?.strategyType === 'ROTATION_20D'
+                      ? 'Run 20d Rotation Step'
+                      : 'Step Baseline v1 Policy'}
                 </button>
+                {policyMeta?.strategyType === 'ROTATION_20D' && !policyMeta.rebalanceDue && (
+                  <button
+                    onClick={() => handleRunPolicyStep(true)}
+                    disabled={isBusy}
+                    title="Override the 28-calendar-day cadence guard and rotate into the latest Top-6 now"
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-amber-500/60 text-amber-600 dark:text-amber-300 hover:bg-amber-50 dark:hover:bg-amber-900/20 disabled:opacity-50 text-xs font-semibold"
+                  >
+                    Force Rebalance
+                  </button>
+                )}
                 <button
                   onClick={() => Promise.all([loadPortfolios(), loadActiveDetails()])}
                   className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-600 text-xs"
@@ -316,6 +384,31 @@ export default function PaperTradingPanel({
             )}
           </div>
         </div>
+
+        {policyMeta && (
+          <div className="mb-3 flex flex-wrap items-center gap-2 text-[11px] text-slate-600 dark:text-slate-300">
+            <span className="px-2 py-0.5 rounded-full bg-indigo-100 dark:bg-indigo-900/40 text-indigo-700 dark:text-indigo-300 font-semibold">
+              Policy: {formatPolicyBadge(policyMeta.policyId)}
+            </span>
+            {policyMeta.strategyType === 'ROTATION_20D' && (
+              <>
+                <span className="px-2 py-0.5 rounded-full bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-700">
+                  Top-{policyMeta.topK ?? 6} High/Low + Order Flow
+                </span>
+                {policyMeta.usesSpy200Overlay && (
+                  <span className="px-2 py-0.5 rounded-full bg-emerald-100 dark:bg-emerald-900/40 text-emerald-700 dark:text-emerald-300 font-medium">
+                    SPY &lt; SMA200 → 50% Cash Bear Overlay
+                  </span>
+                )}
+                <span className="px-2 py-0.5 rounded-full bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-700">
+                  {policyMeta.rebalanceDue
+                    ? 'Rotation Due Now'
+                    : `Next Scheduled Rotation: in ${policyMeta.nextRebalanceInDays}d (Auto-M2M Daily)`}
+                </span>
+              </>
+            )}
+          </div>
+        )}
 
         {error && (
           <div className="mb-3 p-2.5 rounded-lg text-xs bg-red-50 dark:bg-red-900/30 border border-red-200 dark:border-red-800 text-red-700 dark:text-red-300 flex items-center gap-2">
@@ -331,27 +424,43 @@ export default function PaperTradingPanel({
         )}
 
         {/* Create new portfolio row */}
-        <div className="flex flex-col sm:flex-row gap-2 mb-4 p-3 rounded-lg bg-slate-50 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-700">
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-2 mb-4 p-3 rounded-lg bg-slate-50 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-700">
+          <select
+            value={newPolicyId}
+            onChange={(e) => {
+              const nextId = e.target.value;
+              setNewPolicyId(nextId);
+              const opt = POLICY_OPTIONS.find((o) => o.id === nextId);
+              if (opt) setNewName(opt.defaultName);
+            }}
+            className="lg:col-span-5 px-3 py-1.5 rounded-lg text-xs border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900"
+          >
+            {POLICY_OPTIONS.map((opt) => (
+              <option key={opt.id} value={opt.id}>
+                {opt.label}
+              </option>
+            ))}
+          </select>
           <input
             value={newName}
             onChange={(e) => setNewName(e.target.value)}
             placeholder="Portfolio name"
-            className="flex-1 px-3 py-1.5 rounded-lg text-xs border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900"
+            className="lg:col-span-3 px-3 py-1.5 rounded-lg text-xs border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900"
           />
           <input
             type="number"
             value={newCash}
             onChange={(e) => setNewCash(e.target.value)}
             placeholder="Starting cash"
-            className="w-full sm:w-36 px-3 py-1.5 rounded-lg text-xs border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900"
+            className="lg:col-span-2 px-3 py-1.5 rounded-lg text-xs border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900"
           />
           <button
             onClick={handleCreatePortfolio}
             disabled={isBusy}
-            className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white text-xs font-semibold"
+            className="lg:col-span-2 inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white text-xs font-semibold"
           >
             <Plus size={14} />
-            Create Synthetic Portfolio
+            Create Bot
           </button>
         </div>
 
