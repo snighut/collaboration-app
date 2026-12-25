@@ -444,6 +444,66 @@ export default function TickerSection({
           </div>
         )}
 
+        {/* Multi-Horizon 1H / 4H / 6H Intraday Tree Forecast */}
+        {opportunity?.intradayForecast && (
+          <div className="mb-3 p-2.5 rounded-lg bg-slate-50 dark:bg-slate-900/70 border border-slate-200 dark:border-slate-700">
+            <div className="flex items-center justify-between mb-1.5">
+              <span className="text-xs font-semibold text-slate-700 dark:text-slate-200">
+                Intraday Tree Forecast (1H / 4H / 6H)
+              </span>
+              <span className="text-[10px] px-1.5 py-0.5 rounded bg-indigo-100 text-indigo-800 dark:bg-indigo-900/40 dark:text-indigo-300 font-semibold">
+                6H Best • PF {opportunity.intradayForecast.horizons.h6.walkForwardProof.top5ProfitFactor} ({opportunity.intradayForecast.horizons.h6.walkForwardProof.profitableFolds} folds)
+              </span>
+            </div>
+            <div className="grid grid-cols-3 gap-1.5 text-center text-[11px]">
+              {(
+                [
+                  opportunity.intradayForecast.horizons.h1,
+                  opportunity.intradayForecast.horizons.h4,
+                  opportunity.intradayForecast.horizons.h6,
+                ] as const
+              ).map((h) => {
+                const isUp = h.direction.includes('UP');
+                const isDown = h.direction.includes('DOWN');
+                const dirColor = isUp
+                  ? 'text-emerald-600 dark:text-emerald-400'
+                  : isDown
+                    ? 'text-red-600 dark:text-red-400'
+                    : 'text-slate-500 dark:text-slate-400';
+                const label =
+                  h.direction === 'HIGH_CONVICTION_UP'
+                    ? 'SNIPER UP'
+                    : h.direction === 'LEAN_UP'
+                      ? 'LEAN UP'
+                      : h.direction === 'HIGH_CONVICTION_DOWN'
+                        ? 'STRONG DN'
+                        : h.direction === 'LEAN_DOWN'
+                          ? 'LEAN DN'
+                          : 'NEUTRAL';
+                return (
+                  <div
+                    key={h.horizonHours}
+                    className={`rounded p-1.5 border ${
+                      h.horizonHours === 6
+                        ? 'bg-indigo-50/50 dark:bg-indigo-950/30 border-indigo-200 dark:border-indigo-800'
+                        : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700'
+                    }`}
+                  >
+                    <p className="text-[10px] font-bold text-slate-500">
+                      {h.horizonHours}H {!h.recommendedForTrading ? '• Noise' : ''}
+                    </p>
+                    <p className={`text-[11px] font-bold ${dirColor}`}>{label}</p>
+                    <p className="text-[10px] text-slate-500 dark:text-slate-400">
+                      {h.expectedMovePct >= 0 ? '+' : ''}
+                      {h.expectedMovePct.toFixed(2)}%
+                    </p>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
         {/* Active User Thesis Strip */}
         {opportunity?.activeThesis && (
           <div className="mb-3 p-2.5 rounded-lg bg-amber-50/70 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 text-xs">
