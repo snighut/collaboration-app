@@ -312,6 +312,76 @@ export default function TickerSection({
           </div>
         )}
 
+        {/* 20-Day Multi-Modal Directional Movement Prediction & Bias Breakdown */}
+        {opportunity?.scoring.prediction && (
+          <div className="mb-3 p-2.5 rounded-lg bg-indigo-50/60 dark:bg-indigo-950/25 border border-indigo-200/80 dark:border-indigo-800/70">
+            <div className="flex items-center justify-between gap-2 mb-1.5">
+              <div className="flex items-center gap-1.5">
+                <span className="text-[11px] font-bold text-slate-700 dark:text-slate-200">
+                  20D Move Forecast
+                </span>
+                <span
+                  className={`px-2 py-0.5 rounded text-[10px] font-bold ${
+                    opportunity.scoring.prediction.predictedDirection.includes('UP')
+                      ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/50 dark:text-emerald-300'
+                      : opportunity.scoring.prediction.predictedDirection.includes('DOWN')
+                        ? 'bg-red-100 text-red-800 dark:bg-red-900/50 dark:text-red-300'
+                        : 'bg-slate-200 text-slate-700 dark:bg-slate-700 dark:text-slate-200'
+                  }`}
+                >
+                  {opportunity.scoring.prediction.predictedDirection.replace('_', ' ')} (
+                  {opportunity.scoring.prediction.expectedMovePct >= 0 ? '+' : ''}
+                  {opportunity.scoring.prediction.expectedMovePct.toFixed(1)}%)
+                </span>
+              </div>
+              <span className="text-[10px] font-semibold text-indigo-700 dark:text-indigo-300">
+                {opportunity.scoring.prediction.confidencePct}% conf
+              </span>
+            </div>
+
+            <div className="grid grid-cols-5 gap-1 text-center text-[10px]">
+              <div className="rounded bg-white/80 dark:bg-slate-900/70 p-1 border border-slate-200 dark:border-slate-700">
+                <p className="text-[9px] text-slate-500">Quant</p>
+                <p className="font-bold text-slate-800 dark:text-slate-100">
+                  {opportunity.scoring.prediction.quantBaseScore}
+                </p>
+              </div>
+              {(
+                [
+                  ['CEO/Tech', opportunity.scoring.prediction.biasBreakdown.ceoAndTechPts, opportunity.scoring.pillars.corporateEvents.available],
+                  ['Thesis', opportunity.scoring.prediction.biasBreakdown.userThesisPts, opportunity.scoring.pillars.userThesis.available],
+                  ['Reddit 7d', opportunity.scoring.prediction.biasBreakdown.reddit7dPts, opportunity.scoring.pillars.reddit.available],
+                  ['6h Tree', opportunity.scoring.prediction.biasBreakdown.intraday6hPts, Boolean(opportunity.intradayForecast)],
+                ] as const
+              ).map(([label, pts, active]) => (
+                <div
+                  key={label}
+                  className={`rounded p-1 border ${
+                    active
+                      ? 'bg-white/80 dark:bg-slate-900/70 border-slate-200 dark:border-slate-700'
+                      : 'bg-slate-50/40 dark:bg-slate-900/30 border-dashed border-slate-200 dark:border-slate-700 opacity-60'
+                  }`}
+                >
+                  <p className="text-[9px] text-slate-500">{label}</p>
+                  <p
+                    className={`font-bold ${
+                      !active
+                        ? 'text-slate-400'
+                        : pts > 0
+                          ? 'text-emerald-600 dark:text-emerald-400'
+                          : pts < 0
+                            ? 'text-red-600 dark:text-red-400'
+                            : 'text-slate-600 dark:text-slate-300'
+                    }`}
+                  >
+                    {active ? `${pts >= 0 ? '+' : ''}${pts.toFixed(1)}` : '—'}
+                  </p>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
         {/* Multi-Horizon High/Low Range Panel */}
         {opportunity && activeRange && (
           <div className="mb-3 p-3 rounded-lg bg-slate-50 dark:bg-slate-900/70 border border-slate-200 dark:border-slate-700">
