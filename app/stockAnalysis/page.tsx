@@ -1,32 +1,25 @@
 'use client'
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { ArrowLeft, Play, Pause, Activity } from 'lucide-react';
 import { PricePoint, classifyStock, StockSignalResult } from '@/lib/stockAnalysis';
+import {
+  OpportunitiesResponse,
+  OpportunitySortBy,
+  TickerOpportunitySnapshot,
+} from '@/lib/quantTypes';
 import QuantDashboard from '@/components/QuantDashboard';
 import TickerSection from '@/components/TickerSection';
+import ThesisModal from '@/components/ThesisModal';
+import CorporateEventModal from '@/components/CorporateEventModal';
+import PaperTradingPanel from '@/components/PaperTradingPanel';
 import Footer from '@/components/Footer';
 
 const MAX_POINTS = 240;
-const SIMULATION_INTERVAL_MS = 1000;
-const OPEN_POLL_INTERVAL_MS = 30000;
-const EXTENDED_HOURS_POLL_INTERVAL_MS = 60000;
-const CLOSED_POLL_INTERVAL_MS = 300000;
-const CLOSED_STALE_POLL_INTERVAL_MS = 900000;
-const SENTIMENT_POLL_INTERVAL_MS = 120000;
-const DEFAULT_TICKERS = ['CLX', 'TGT', 'FISV', 'ADBE', 'CRNC', 'BRCB'];
-
-const BASE_PRICES: Record<string, number> = {
-  'CLX': 190,
-  'TGT': 160,
-  'FISV': 120,
-  'ADBE': 450,
-  'CRNC': 25,
-  'BRCB': 30
-};
-
-type SentimentRange = 'days' | 'months' | 'years';
+const OPPORTUNITIES_POLL_INTERVAL_MS = 60000;
+const SENTIMENT_POLL_INTERVAL_MS = 180000;
+const DEFAULT_TICKERS = ['MSFT', 'AAPL', 'TGT', 'CLX', 'ADBE', 'BRK-B'];
 
 interface SentimentEntry {
   timestamp: number;
@@ -40,33 +33,11 @@ interface SentimentEntry {
   };
 }
 
-function makeInitialSeries(basePrice: number): PricePoint[] {
-  const now = Date.now();
-  let currentPrice = basePrice;
-  const seedSeries: PricePoint[] = [];
-
-  for (let index = 60; index >= 0; index -= 1) {
-    const drift = (Math.random() - 0.48) * 0.005;
-    currentPrice = Math.max(1, currentPrice * (1 + drift));
-    seedSeries.push({
-      timestamp: now - index * SIMULATION_INTERVAL_MS,
-      price: Number(currentPrice.toFixed(2)),
-    });
-  }
-
-  return seedSeries;
-}
-
 function mergeSeries(existing: PricePoint[], incoming: PricePoint[]): PricePoint[] {
   if (incoming.length === 0) return existing;
   const mergedByTimestamp = new Map<number, number>();
-
-  for (const point of existing) {
-    mergedByTimestamp.set(point.timestamp, point.price);
-  }
-  for (const point of incoming) {
-    mergedByTimestamp.set(point.timestamp, point.price);
-  }
+  for (const point of existing) mergedByTimestamp.set(point.timestamp, point.price);
+  for (const point of incoming) mergedByTimestamp.set(point.timestamp, point.price);
 
   return [...mergedByTimestamp.entries()]
     .sort((left, right) => left[0] - right[0])
@@ -78,30 +49,113 @@ export default function StockAnalysisPage() {
   const router = useRouter();
 
   const [tickers, setTickers] = useState<string[]>(DEFAULT_TICKERS);
+  const [watchlistPersisted, setWatchlistPersisted] = useState(false);
   const [isStreaming, setIsStreaming] = useState(true);
   const [dataMode, setDataMode] = useState<'live' | 'simulated'>('live');
   const [feedStatus, setFeedStatus] = useState('Connecting to live market feed...');
   const [marketStatusLabel, setMarketStatusLabel] = useState('Market status unknown');
   const [marketStateByTicker, setMarketStateByTicker] = useState<Record<string, string>>({});
   const [sentimentByTicker, setSentimentByTicker] = useState<Record<string, SentimentEntry[]>>({});
-  const [sentimentFeedStatus, setSentimentFeedStatus] = useState('Loading sentiment feed...');
   const [lastUpdateAt, setLastUpdateAt] = useState<number | null>(null);
-  const [pollIntervalMs, setPollIntervalMs] = useState(OPEN_POLL_INTERVAL_MS);
-  const [sortBy, setSortBy] = useState<'price' | 'percentage' | 'confidence' | 'score'>('percentage');
+  const [sortBy, setSortBy] = useState<OpportunitySortBy>('score');
   const [sortOrder, setSortOrder] = useState<'asc' | 'desc'>('desc');
   const [priceSeriesByTicker, setPriceSeriesByTicker] = useState<Record<string, PricePoint[]>>({});
+
+  // Quant v2 state
+  const [opportunities, setOpportunities] = useState<TickerOpportunitySnapshot[]>([]);
+  const [failedSymbols, setFailedSymbols] = useState<Array<{ symbol: string; reason: string }>>([]);
+  const [benchmark, setBenchmark] = useState<{ symbol: string; momentum20dPct: number | null } | null>(null);
+  const [quantStatus, setQuantStatus] = useState('Loading Quant v2 engine...');
+  const [quantConnected, setQuantConnected] = useState(false);
+  const [isCapturing, setIsCapturing] = useState(false);
+  const [isSyncingSignals, setIsSyncingSignals] = useState(false);
+  const [captureStatus, setCaptureStatus] = useState<string | null>(null);
+  const [thesisModalSymbol, setThesisModalSymbol] = useState<string | null>(null);
+  const [corpModalSymbol, setCorpModalSymbol] = useState<string | null>(null);
+  const [activeTab, setActiveTab] = useState<'scanner' | 'paper'>('scanner');
+  const [activePortfolioId, setActivePortfolioId] = useState<string | null>(null);
+  const [paperRefreshTick, setPaperRefreshTick] = useState(0);
+
   const pageLoadTimestampRef = useRef(Date.now());
-  const lastSeenTimestampRef = useRef<number | null>(null);
-  const stalePollCountRef = useRef(0);
   const hydratedLiveTickersRef = useRef<Set<string>>(new Set());
 
+  // Hydrate persistent watchlist from Postgres if available
+  useEffect(() => {
+    let active = true;
+    const loadWatchlist = async () => {
+      try {
+        const response = await fetch('/api/stock/watchlist', { cache: 'no-store' });
+        if (!response.ok) {
+          if (active) setWatchlistPersisted(false);
+          return;
+        }
+        const payload = await response.json();
+        const items: Array<{ symbol: string }> = Array.isArray(payload?.items) ? payload.items : [];
+        if (active) {
+          setWatchlistPersisted(true);
+          if (items.length > 0) {
+            setTickers(items.map((item) => item.symbol));
+          }
+        }
+      } catch {
+        if (active) setWatchlistPersisted(false);
+      }
+    };
+    loadWatchlist();
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  // Fetch Quant v2 Opportunities (High/Low + Order Flow + User Thesis)
+  const fetchOpportunities = useCallback(async () => {
+    if (tickers.length === 0) {
+      setOpportunities([]);
+      setFailedSymbols([]);
+      return;
+    }
+
+    try {
+      const qs = new URLSearchParams({
+        symbols: tickers.join(','),
+        sortBy,
+        sortOrder,
+        includeIntraday: 'true',
+      });
+      const response = await fetch(`/api/stock/opportunities?${qs.toString()}`, {
+        cache: 'no-store',
+      });
+
+      if (!response.ok) {
+        throw new Error(`HTTP ${response.status}`);
+      }
+
+      const payload = (await response.json()) as OpportunitiesResponse;
+      setOpportunities(Array.isArray(payload.ranked) ? payload.ranked : []);
+      setFailedSymbols(Array.isArray(payload.failed) ? payload.failed : []);
+      setBenchmark(payload.benchmark ?? null);
+      setQuantConnected(true);
+      setQuantStatus(`Quant v2 active (${payload.provider}, ${payload.count} ranked)`);
+      setLastUpdateAt(payload.timestamp || Date.now());
+    } catch {
+      setQuantConnected(false);
+      setQuantStatus('Quant v2 service unavailable');
+    }
+  }, [tickers, sortBy, sortOrder]);
+
+  useEffect(() => {
+    fetchOpportunities();
+    if (!isStreaming) return;
+    const intervalId = setInterval(fetchOpportunities, OPPORTUNITIES_POLL_INTERVAL_MS);
+    return () => clearInterval(intervalId);
+  }, [fetchOpportunities, isStreaming]);
+
+  // Clean up per-ticker maps when watchlist changes
   useEffect(() => {
     setPriceSeriesByTicker((previous) => {
       const nextState = { ...previous };
       for (const ticker of tickers) {
-        if (!nextState[ticker]) {
-          nextState[ticker] = [];
-        }
+        if (!nextState[ticker]) nextState[ticker] = [];
       }
       for (const existingTicker of Object.keys(nextState)) {
         if (!tickers.includes(existingTicker)) {
@@ -111,42 +165,19 @@ export default function StockAnalysisPage() {
       }
       return nextState;
     });
-
-    setMarketStateByTicker((previous) => {
-      const nextState = { ...previous };
-      for (const existingTicker of Object.keys(nextState)) {
-        if (!tickers.includes(existingTicker)) {
-          delete nextState[existingTicker];
-        }
-      }
-      return nextState;
-    });
-
-    setSentimentByTicker((previous) => {
-      const nextState = { ...previous };
-      for (const existingTicker of Object.keys(nextState)) {
-        if (!tickers.includes(existingTicker)) {
-          delete nextState[existingTicker];
-        }
-      }
-      return nextState;
-    });
   }, [tickers]);
 
+  // Legacy sentiments feed (for collapsible history detail)
   useEffect(() => {
     if (!isStreaming || tickers.length === 0) return;
 
     const fetchSentiments = async () => {
       try {
-        const symbols = tickers.join(',');
-        const response = await fetch(`/api/stock/sentiments?symbols=${encodeURIComponent(symbols)}`, {
-          cache: 'no-store',
-        });
-
-        if (!response.ok) {
-          throw new Error('Sentiment request failed');
-        }
-
+        const response = await fetch(
+          `/api/stock/sentiments?symbols=${encodeURIComponent(tickers.join(','))}`,
+          { cache: 'no-store' },
+        );
+        if (!response.ok) return;
         const payload = await response.json();
         const data = (payload?.data ?? {}) as Record<string, SentimentEntry[]>;
         setSentimentByTicker((previous) => {
@@ -156,9 +187,8 @@ export default function StockAnalysisPage() {
           }
           return nextState;
         });
-        setSentimentFeedStatus('Sentiment feed active.');
       } catch {
-        setSentimentFeedStatus('Sentiment feed unavailable.');
+        // Non-blocking secondary feed
       }
     };
 
@@ -167,114 +197,60 @@ export default function StockAnalysisPage() {
     return () => clearInterval(intervalId);
   }, [isStreaming, tickers]);
 
+  // Live intraday sparkline polling
   useEffect(() => {
-    if (!isStreaming) return;
+    if (!isStreaming || tickers.length === 0) return;
 
     const fetchLivePrices = async () => {
-      if (tickers.length === 0) return;
-      const symbols = tickers.join(',');
-
-      // Determine which tickers need historical data vs just latest price
-      const needHistorical = tickers.filter(ticker => !hydratedLiveTickersRef.current.has(ticker));
-      const needLatest = tickers.filter(ticker => hydratedLiveTickersRef.current.has(ticker));
+      const needHistorical = tickers.filter((t) => !hydratedLiveTickersRef.current.has(t));
+      const needLatest = tickers.filter((t) => hydratedLiveTickersRef.current.has(t));
 
       try {
         let incomingData: Record<string, PricePoint[]> = {};
         let metadata: Record<string, { marketState?: string; latestTimestamp?: number | null }> = {};
-        let failedSymbols: string[] = [];
 
-        // Fetch historical data for new tickers (initial load)
         if (needHistorical.length > 0) {
-          const historicalSymbols = needHistorical.join(',');
-          const historicalResponse = await fetch(
-            `/api/stock/prices?symbols=${encodeURIComponent(historicalSymbols)}&mode=historical`,
-            { cache: 'no-store' }
+          const res = await fetch(
+            `/api/stock/prices?symbols=${encodeURIComponent(needHistorical.join(','))}&mode=historical`,
+            { cache: 'no-store' },
           );
-
-          if (historicalResponse.ok) {
-            const payload = await historicalResponse.json();
+          if (res.ok) {
+            const payload = await res.json();
             incomingData = { ...incomingData, ...(payload?.data ?? {}) };
             metadata = { ...metadata, ...(payload?.metadata ?? {}) };
-            failedSymbols = [...failedSymbols, ...(payload?.failedSymbols ?? [])];
           }
         }
 
-        // Fetch latest prices for already-hydrated tickers (batch update)
         if (needLatest.length > 0) {
-          const latestSymbols = needLatest.join(',');
-          const latestResponse = await fetch(
-            `/api/stock/prices?symbols=${encodeURIComponent(latestSymbols)}&mode=latest`,
-            { cache: 'no-store' }
+          const res = await fetch(
+            `/api/stock/prices?symbols=${encodeURIComponent(needLatest.join(','))}&mode=latest`,
+            { cache: 'no-store' },
           );
-
-          if (latestResponse.ok) {
-            const payload = await latestResponse.json();
+          if (res.ok) {
+            const payload = await res.json();
             incomingData = { ...incomingData, ...(payload?.data ?? {}) };
             metadata = { ...metadata, ...(payload?.metadata ?? {}) };
-            failedSymbols = [...failedSymbols, ...(payload?.failedSymbols ?? [])];
           }
         }
 
         if (Object.keys(incomingData).length === 0) {
-          throw new Error('No live price data returned');
+          throw new Error('No intraday price data');
         }
+
         setMarketStateByTicker((previous) => {
           const nextState = { ...previous };
           for (const ticker of tickers) {
-            const state = (metadata[ticker]?.marketState ?? 'UNKNOWN').toUpperCase();
-            nextState[ticker] = state;
+            nextState[ticker] = (metadata[ticker]?.marketState ?? previous[ticker] ?? 'UNKNOWN').toUpperCase();
           }
           return nextState;
         });
 
-        const activeMetadata = tickers
-          .map((ticker) => metadata[ticker])
-          .filter(Boolean) as Array<{ marketState?: string; latestTimestamp?: number | null }>;
-
-        const states = activeMetadata
-          .map((entry) => (entry.marketState ?? 'UNKNOWN').toUpperCase());
-        const hasRegular = states.some((state) => state === 'REGULAR');
-        const hasExtended = states.some((state) => state === 'PRE' || state === 'POST' || state === 'PREPRE' || state === 'POSTPOST');
-        const allClosed = states.length > 0 && states.every((state) => state === 'CLOSED');
-
-        if (hasRegular) {
-          setMarketStatusLabel('Market Open');
-        } else if (hasExtended) {
+        const states = Object.values(metadata).map((m) => (m.marketState ?? 'UNKNOWN').toUpperCase());
+        if (states.some((s) => s === 'REGULAR')) setMarketStatusLabel('Market Open');
+        else if (states.some((s) => ['PRE', 'POST', 'PREPRE', 'POSTPOST'].includes(s))) {
           setMarketStatusLabel('Extended Hours');
-        } else if (allClosed) {
+        } else if (states.length > 0 && states.every((s) => s === 'CLOSED')) {
           setMarketStatusLabel('Market Closed');
-        } else {
-          setMarketStatusLabel('Market Status Unknown');
-        }
-
-        const latestTsFromApi = activeMetadata
-          .map((entry) => (typeof entry.latestTimestamp === 'number' ? entry.latestTimestamp : null))
-          .filter((value): value is number => value !== null)
-          .reduce((max, value) => Math.max(max, value), 0);
-
-        if (latestTsFromApi > 0) {
-          if (lastSeenTimestampRef.current === null || latestTsFromApi > lastSeenTimestampRef.current) {
-            lastSeenTimestampRef.current = latestTsFromApi;
-            stalePollCountRef.current = 0;
-            setLastUpdateAt(latestTsFromApi);
-          } else {
-            stalePollCountRef.current += 1;
-          }
-        }
-
-        let nextPollInterval = pollIntervalMs;
-        if (hasRegular) {
-          nextPollInterval = OPEN_POLL_INTERVAL_MS;
-        } else if (hasExtended) {
-          nextPollInterval = EXTENDED_HOURS_POLL_INTERVAL_MS;
-        } else if (allClosed) {
-          nextPollInterval = stalePollCountRef.current >= 2
-            ? CLOSED_STALE_POLL_INTERVAL_MS
-            : CLOSED_POLL_INTERVAL_MS;
-        }
-
-        if (nextPollInterval !== pollIntervalMs) {
-          setPollIntervalMs(nextPollInterval);
         }
 
         setPriceSeriesByTicker((previous) => {
@@ -289,114 +265,171 @@ export default function StockAnalysisPage() {
               } else {
                 nextState[ticker] = mergeSeries(current, incoming);
               }
-            } else {
-              nextState[ticker] = current;
             }
           }
           return nextState;
         });
 
         setDataMode('live');
-        if (failedSymbols.length > 0) {
-          setFeedStatus(`Live feed active (partial): ${failedSymbols.join(', ')} unavailable.`);
-        } else {
-          setFeedStatus('Live feed active (Yahoo intraday).');
-        }
+        setFeedStatus('Intraday feed active (Yahoo 1m)');
       } catch {
         setDataMode('simulated');
-        setMarketStatusLabel('Market Status Unknown');
-        if (pollIntervalMs !== CLOSED_POLL_INTERVAL_MS) {
-          setPollIntervalMs(CLOSED_POLL_INTERVAL_MS);
-        }
-        setPriceSeriesByTicker((previous) => {
-          const nextState = { ...previous };
-          for (const ticker of tickers) {
-            if (!nextState[ticker] || nextState[ticker].length === 0) {
-              const basePrice = BASE_PRICES[ticker] ?? (80 + Math.random() * 300);
-              nextState[ticker] = makeInitialSeries(basePrice);
-            }
-          }
-          return nextState;
-        });
-        setFeedStatus('Live feed unavailable. Running simulated stream fallback.');
+        setFeedStatus('Intraday chart feed paused (using daily Quant v2 snapshots)');
       }
     };
 
     fetchLivePrices();
-
-    // Synchronized polling: All users poll at :00 and :30 seconds of each minute
-    // This maximizes request deduplication on the server
-    let timeoutId: NodeJS.Timeout;
-    
-    const scheduleNextPoll = () => {
-      const now = Date.now();
-      const currentSecond = Math.floor(now / 1000) % 60;
-      const msIntoSecond = now % 1000;
-      
-      let msUntilNextSync;
-      if (currentSecond < 30) {
-        // We're before :30, wait until :30
-        msUntilNextSync = (30 - currentSecond) * 1000 - msIntoSecond;
-      } else {
-        // We're after :30, wait until next minute's :00
-        msUntilNextSync = (60 - currentSecond) * 1000 - msIntoSecond;
-      }
-      
-      timeoutId = setTimeout(() => {
-        fetchLivePrices();
-        scheduleNextPoll();
-      }, msUntilNextSync);
-    };
-    
-    scheduleNextPoll();
-
-    return () => clearTimeout(timeoutId);
+    const intervalId = setInterval(fetchLivePrices, 30000);
+    return () => clearInterval(intervalId);
   }, [isStreaming, tickers]);
 
-  useEffect(() => {
-    if (!isStreaming || dataMode !== 'simulated') return;
-
-    const intervalId = setInterval(() => {
-      setPriceSeriesByTicker((previous) => {
-        const nextState: Record<string, PricePoint[]> = {};
-
-        for (const ticker of Object.keys(previous)) {
-          const series = previous[ticker];
-          const latestPrice = series[series.length - 1]?.price ?? (BASE_PRICES[ticker] ?? 100);
-          const randomShock = (Math.random() - 0.5) * 0.006;
-          const meanReversionBias = ((BASE_PRICES[ticker] ?? latestPrice) - latestPrice) / latestPrice * 0.03;
-          const nextPrice = Math.max(1, latestPrice * (1 + randomShock + meanReversionBias));
-          const updatedSeries = [
-            ...series,
-            { timestamp: Date.now(), price: Number(nextPrice.toFixed(2)) },
-          ].slice(-MAX_POINTS);
-
-          nextState[ticker] = updatedSeries;
-        }
-
-        return nextState;
-      });
-    }, SIMULATION_INTERVAL_MS);
-
-    return () => clearInterval(intervalId);
-  }, [isStreaming, dataMode]);
-
-  const stockSignals = useMemo(() => {
-    return tickers
-      .map((ticker) => {
-        const series = priceSeriesByTicker[ticker] ?? [];
-        if (series.length === 0) return null;
-        return classifyStock(ticker, series);
-      })
-      .filter(Boolean) as StockSignalResult[];
+  const legacySignalMap = useMemo(() => {
+    const map: Record<string, StockSignalResult> = {};
+    for (const ticker of tickers) {
+      const series = priceSeriesByTicker[ticker] ?? [];
+      if (series.length > 0) {
+        map[ticker] = classifyStock(ticker, series);
+      }
+    }
+    return map;
   }, [tickers, priceSeriesByTicker]);
 
-  const handleAddTicker = (ticker: string) => {
-    setTickers((previous) => [ticker, ...previous]);
+  const opportunityBySymbol = useMemo(() => {
+    const map: Record<string, TickerOpportunitySnapshot> = {};
+    for (const item of opportunities) {
+      map[item.symbol] = item;
+    }
+    return map;
+  }, [opportunities]);
+
+  const orderedSymbols = useMemo(() => {
+    const rankedSymbols = opportunities.map((item) => item.symbol);
+    const remaining = tickers.filter((t) => !rankedSymbols.includes(t));
+    return [...rankedSymbols, ...remaining];
+  }, [opportunities, tickers]);
+
+  const handleAddTicker = async (ticker: string) => {
+    setTickers((previous) => (previous.includes(ticker) ? previous : [ticker, ...previous]));
+    if (watchlistPersisted) {
+      try {
+        await fetch('/api/stock/watchlist', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ symbol: ticker }),
+        });
+      } catch {
+        // Keep optimistic UI state
+      }
+    }
   };
 
-  const handleRemoveTicker = (tickerToDelete: string) => {
+  const handleRemoveTicker = async (tickerToDelete: string) => {
     setTickers((previous) => previous.filter((ticker) => ticker !== tickerToDelete));
+    if (watchlistPersisted) {
+      try {
+        await fetch(`/api/stock/watchlist?symbol=${encodeURIComponent(tickerToDelete)}`, {
+          method: 'DELETE',
+        });
+      } catch {
+        // Keep optimistic UI state
+      }
+    }
+  };
+
+  const handleSyncSignals = async () => {
+    setIsSyncingSignals(true);
+    setCaptureStatus(null);
+    try {
+      const response = await fetch('/api/stock/signals/sync', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          symbols: tickers,
+          includeReddit: true,
+          includeNews: true,
+          includeSec: true,
+        }),
+      });
+      const payload = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        throw new Error(payload?.message || payload?.error || 'Signal sync failed');
+      }
+      const inserted = Array.isArray(payload.results)
+        ? payload.results.reduce((sum: number, r: any) => sum + Number(r.inserted || 0), 0)
+        : 0;
+      setCaptureStatus(
+        `Synced Reddit, News RSS & SEC EDGAR for ${payload.syncedCount} tickers (${inserted} new scored documents saved).`,
+      );
+      await fetchOpportunities();
+    } catch (err) {
+      setCaptureStatus(err instanceof Error ? err.message : 'Unable to sync qualitative signals');
+    } finally {
+      setIsSyncingSignals(false);
+    }
+  };
+
+  const handleQuickPaperBuy = async (symbol: string) => {
+    if (!activePortfolioId) {
+      setCaptureStatus('Create or select a synthetic portfolio in the Paper Portfolio tab first.');
+      setActiveTab('paper');
+      return;
+    }
+    try {
+      const response = await fetch('/api/stock/paper', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'placeOrder',
+          portfolioId: activePortfolioId,
+          payload: {
+            symbol,
+            side: 'BUY',
+            notionalUsd: 5000,
+            instrumentType: 'EQUITY',
+            rationale: `Quick $5k paper BUY from scanner (${symbol})`,
+          },
+        }),
+      });
+      const payload = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        const reasons = Array.isArray(payload?.reasons) ? payload.reasons.join(' ') : '';
+        throw new Error(reasons || payload?.message || payload?.error || 'Paper order blocked');
+      }
+      setCaptureStatus(
+        `Paper BUY filled: ${payload.order?.quantity} ${symbol} @ $${payload.order?.fillPrice} (cash left $${payload.cashBalance}).`,
+      );
+      setPaperRefreshTick((t) => t + 1);
+    } catch (err) {
+      setCaptureStatus(err instanceof Error ? err.message : 'Unable to execute paper BUY');
+    }
+  };
+
+  const handleCaptureSnapshots = async () => {
+    setIsCapturing(true);
+    setCaptureStatus(null);
+    try {
+      const response = await fetch('/api/stock/capture', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          symbols: tickers,
+          includeIntraday: true,
+          includeOptionsFlow: false,
+        }),
+      });
+      const payload = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        throw new Error(payload?.message || payload?.error || 'Snapshot capture failed');
+      }
+      setCaptureStatus(
+        `Captured ${payload.capturedCount} point-in-time snapshots${payload.persistedToDb ? ' to PostgreSQL' : ' (stateless)'}.`,
+      );
+      await fetchOpportunities();
+    } catch (err) {
+      setCaptureStatus(err instanceof Error ? err.message : 'Unable to capture snapshots');
+    } finally {
+      setIsCapturing(false);
+    }
   };
 
   const lastUpdateLabel = lastUpdateAt
@@ -406,6 +439,10 @@ export default function StockAnalysisPage() {
         second: '2-digit',
       })
     : 'N/A';
+
+  const activeModalOpportunity = thesisModalSymbol
+    ? opportunityBySymbol[thesisModalSymbol] ?? null
+    : null;
 
   return (
     <div className="min-h-screen bg-slate-50 dark:bg-slate-900 text-slate-900 dark:text-slate-100">
@@ -420,20 +457,43 @@ export default function StockAnalysisPage() {
           </button>
           <div className="hidden sm:flex items-center gap-2 text-blue-600 dark:text-blue-400">
             <Activity size={18} />
-            <span className="font-semibold">Stock Quant Analysis</span>
+            <span className="font-semibold">Stock Quant Analysis v2</span>
           </div>
         </div>
 
         <button
           onClick={() => setIsStreaming((previous) => !previous)}
-          className="inline-flex items-center gap-2 px-3 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-medium"
+          className="inline-flex items-center gap-2 px-3 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-sm font-medium"
         >
           {isStreaming ? <Pause size={16} /> : <Play size={16} />}
-          {isStreaming ? 'Pause Stream' : 'Resume Stream'}
+          {isStreaming ? 'Pause Live Updates' : 'Resume Live Updates'}
         </button>
       </header>
 
       <main className="max-w-7xl mx-auto px-4 sm:px-8 py-6 space-y-6">
+        <div className="inline-flex rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 p-1 shadow-sm">
+          <button
+            onClick={() => setActiveTab('scanner')}
+            className={`px-4 py-1.5 rounded-lg text-xs font-semibold transition ${
+              activeTab === 'scanner'
+                ? 'bg-blue-600 text-white'
+                : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+            }`}
+          >
+            Scanner & 5-Pillar Signals
+          </button>
+          <button
+            onClick={() => setActiveTab('paper')}
+            className={`px-4 py-1.5 rounded-lg text-xs font-semibold transition ${
+              activeTab === 'paper'
+                ? 'bg-emerald-600 text-white'
+                : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+            }`}
+          >
+            Paper Portfolio & RL Ledger
+          </button>
+        </div>
+
         <QuantDashboard
           sortBy={sortBy}
           onSortByChange={setSortBy}
@@ -443,57 +503,75 @@ export default function StockAnalysisPage() {
           dataMode={dataMode}
           marketStatusLabel={marketStatusLabel}
           lastUpdateLabel={lastUpdateLabel}
-          pollIntervalMs={pollIntervalMs}
-          sentimentFeedStatus={sentimentFeedStatus}
+          quantStatus={quantStatus}
+          quantConnected={quantConnected}
+          watchlistPersisted={watchlistPersisted}
+          benchmark={benchmark}
+          failedSymbols={failedSymbols}
+          isCapturing={isCapturing}
+          isSyncingSignals={isSyncingSignals}
+          captureStatus={captureStatus}
+          onCaptureSnapshots={handleCaptureSnapshots}
+          onSyncSignals={handleSyncSignals}
+          onRefreshOpportunities={fetchOpportunities}
           tickers={tickers}
           onAddTicker={handleAddTicker}
           onRemoveTicker={handleRemoveTicker}
         />
 
-        <section className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
-          {[...stockSignals].sort((a, b) => {
-            let comparison = 0;
-            if (sortBy === 'price') {
-              comparison = b.latestPrice - a.latestPrice;
-            } else if (sortBy === 'percentage') {
-              const seriesA = priceSeriesByTicker[a.ticker] ?? [];
-              const seriesB = priceSeriesByTicker[b.ticker] ?? [];
-              const percentA = seriesA[0]?.price ? ((a.latestPrice - seriesA[0].price) / seriesA[0].price) * 100 : 0;
-              const percentB = seriesB[0]?.price ? ((b.latestPrice - seriesB[0].price) / seriesB[0].price) * 100 : 0;
-              comparison = percentB - percentA;
-            } else if (sortBy === 'confidence') {
-              comparison = b.confidence - a.confidence;
-            } else {
-              comparison = b.score - a.score;
-            }
-            return sortOrder === 'asc' ? -comparison : comparison;
-          }).map((signal) => {
-            const series = priceSeriesByTicker[signal.ticker] ?? [];
-            const tickerMarketState = (marketStateByTicker[signal.ticker] ?? 'UNKNOWN').toUpperCase();
-            const sentimentSeries = sentimentByTicker[signal.ticker] ?? [];
-
-            return (
+        {activeTab === 'paper' ? (
+          <PaperTradingPanel
+            tickers={tickers}
+            activePortfolioId={activePortfolioId}
+            onSelectPortfolio={setActivePortfolioId}
+            refreshSignal={paperRefreshTick}
+          />
+        ) : (
+          <section className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+            {orderedSymbols.map((ticker) => (
               <TickerSection
-                key={signal.ticker}
-                signal={signal}
-                series={series}
-                marketState={tickerMarketState}
-                sentimentSeries={sentimentSeries}
+                key={ticker}
+                ticker={ticker}
+                opportunity={opportunityBySymbol[ticker] ?? null}
+                legacySignal={legacySignalMap[ticker] ?? null}
+                series={priceSeriesByTicker[ticker] ?? []}
+                marketState={(marketStateByTicker[ticker] ?? 'UNKNOWN').toUpperCase()}
+                sentimentSeries={sentimentByTicker[ticker] ?? []}
                 pageLoadTimestamp={pageLoadTimestampRef.current}
+                onOpenThesis={(sym) => setThesisModalSymbol(sym)}
+                onOpenCorporateEvent={(sym) => setCorpModalSymbol(sym)}
+                onQuickPaperBuy={handleQuickPaperBuy}
+                hasActivePortfolio={Boolean(activePortfolioId)}
               />
-            );
-          })}
-        </section>
+            ))}
+          </section>
+        )}
 
         <div className="mt-8 p-4 bg-yellow-50 dark:bg-yellow-900/20 border border-yellow-200 dark:border-yellow-800 rounded-lg">
           <p className="text-sm text-yellow-800 dark:text-yellow-200 text-center">
-            ⚠️ <strong>Experimental Analysis:</strong> This chart and analysis are for experimental purposes only. 
-            Do not follow this information blindly. Always conduct your own research and consult with financial professionals before making investment decisions.
+            ⚠️ <strong>Experimental Research Tool:</strong> High/Low range valuation, order-flow proxies, and composite scores are for experimental paper-trading calibration only—not financial advice.
           </p>
         </div>
       </main>
 
-      {/* Footer */}
+      <ThesisModal
+        symbol={thesisModalSymbol}
+        currentPrice={activeModalOpportunity?.valuation.currentPrice}
+        existingThesis={activeModalOpportunity?.activeThesis ?? null}
+        onClose={() => setThesisModalSymbol(null)}
+        onSaved={() => {
+          fetchOpportunities();
+        }}
+      />
+
+      <CorporateEventModal
+        symbol={corpModalSymbol}
+        onClose={() => setCorpModalSymbol(null)}
+        onSaved={() => {
+          fetchOpportunities();
+        }}
+      />
+
       <Footer showFullSections={true} />
     </div>
   );

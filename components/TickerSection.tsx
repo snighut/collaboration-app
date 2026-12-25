@@ -1,10 +1,25 @@
 'use client'
 
 import { useState } from 'react';
-import { ChevronDown, ChevronRight } from 'lucide-react';
+import {
+  AlertTriangle,
+  ArrowDownRight,
+  ArrowUpRight,
+  ChevronDown,
+  ChevronRight,
+  FileText,
+  Lightbulb,
+  Sparkles,
+} from 'lucide-react';
 import { PricePoint, StockSignalResult } from '@/lib/stockAnalysis';
+import {
+  ActionLabel,
+  OrderFlowLabel,
+  TickerOpportunitySnapshot,
+} from '@/lib/quantTypes';
 
 type SentimentRange = 'days' | 'months' | 'years';
+type RangeHorizonKey = 'd30' | 'd90' | 'w52' | 'y2';
 
 interface SentimentPredictionPoint {
   [horizon: string]: {
@@ -24,188 +39,66 @@ interface SentimentEntry {
   };
 }
 
-interface MiniSparkPoint {
-  xLabel: string;
-  yValue: number;
-  tooltip: string;
-  timestamp?: number;
-}
-
 interface TickerSectionProps {
-  signal: StockSignalResult;
+  ticker: string;
+  opportunity: TickerOpportunitySnapshot | null;
+  legacySignal: StockSignalResult | null;
   series: PricePoint[];
   marketState: string;
   sentimentSeries: SentimentEntry[];
   pageLoadTimestamp: number;
+  onOpenThesis: (symbol: string) => void;
+  onOpenCorporateEvent: (symbol: string) => void;
+  onQuickPaperBuy?: (symbol: string) => void;
+  hasActivePortfolio?: boolean;
 }
 
-function formatNumber(value: number | null, decimals = 2): string {
-  if (value === null || Number.isNaN(value)) return '-';
+function formatNumber(value: number | null | undefined, decimals = 2): string {
+  if (value === null || value === undefined || Number.isNaN(value)) return '—';
   return value.toFixed(decimals);
 }
 
-function valuationPill(valuation: StockSignalResult['valuation']): string {
-  if (valuation === 'Undervalued') {
+function formatCompactUsd(value: number): string {
+  const sign = value >= 0 ? '+' : '-';
+  const abs = Math.abs(value);
+  if (abs >= 1_000_000_000) return `${sign}$${(abs / 1_000_000_000).toFixed(2)}B`;
+  if (abs >= 1_000_000) return `${sign}$${(abs / 1_000_000).toFixed(1)}M`;
+  if (abs >= 1_000) return `${sign}$${(abs / 1_000).toFixed(0)}K`;
+  return `${sign}$${abs.toFixed(0)}`;
+}
+
+function actionPillStyle(action: ActionLabel): string {
+  switch (action) {
+    case 'STRONG_BUY':
+      return 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-300 border border-emerald-300 dark:border-emerald-700';
+    case 'ACCUMULATE':
+      return 'bg-teal-100 text-teal-800 dark:bg-teal-900/40 dark:text-teal-300 border border-teal-300 dark:border-teal-700';
+    case 'WATCH':
+      return 'bg-blue-100 text-blue-800 dark:bg-blue-900/40 dark:text-blue-300 border border-blue-300 dark:border-blue-700';
+    case 'OVEREXTENDED':
+      return 'bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300 border border-amber-300 dark:border-amber-700';
+    case 'AVOID':
+    default:
+      return 'bg-red-100 text-red-800 dark:bg-red-900/40 dark:text-red-300 border border-red-300 dark:border-red-700';
+  }
+}
+
+function flowBadgeStyle(flow: OrderFlowLabel): string {
+  if (flow === 'STRONG_INFLOW' || flow === 'NET_INFLOW') {
     return 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-400';
   }
-  if (valuation === 'Overvalued') {
+  if (flow === 'STRONG_OUTFLOW' || flow === 'NET_OUTFLOW') {
     return 'bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-400';
   }
-  return 'bg-slate-100 text-slate-700 dark:bg-slate-700 dark:text-slate-200';
+  return 'bg-slate-100 text-slate-600 dark:bg-slate-700 dark:text-slate-300';
 }
 
-function parseExpectedPercent(value: string): number {
-  const cleaned = value.replace('%', '').trim();
-  const parsed = Number(cleaned);
-  return Number.isFinite(parsed) ? parsed : 0;
-}
-
-function buildConfidencePoints(entries: SentimentEntry[], range: SentimentRange): MiniSparkPoint[] {
-  if (entries.length === 0) return [];
-
-  const latestTimestamp = entries[entries.length - 1].timestamp;
-
-  const daysWindow = entries.filter((entry) => latestTimestamp - entry.timestamp <= 30 * 24 * 60 * 60 * 1000);
-  const monthsWindow = entries.filter((entry) => latestTimestamp - entry.timestamp <= 365 * 24 * 60 * 60 * 1000);
-  const yearsWindow = entries.filter((entry) => latestTimestamp - entry.timestamp <= 5 * 365 * 24 * 60 * 60 * 1000);
-
-  if (range === 'days') {
-    return (daysWindow.length > 0 ? daysWindow : entries.slice(-30)).map((entry) => ({
-      xLabel: String(entry.timestamp),
-      yValue: entry.confidence,
-      tooltip: `${entry.confidence.toFixed(1)} • ${new Date(entry.timestamp).toLocaleDateString()}`,
-      timestamp: entry.timestamp,
-    }));
-  }
-
-  const targetBuckets = range === 'months' ? 12 : 5;
-  const source = range === 'months'
-    ? (monthsWindow.length > 0 ? monthsWindow : entries)
-    : (yearsWindow.length > 0 ? yearsWindow : entries);
-  const bucketSize = Math.max(1, Math.ceil(source.length / targetBuckets));
-  const buckets: MiniSparkPoint[] = [];
-
-  for (let index = 0; index < source.length; index += bucketSize) {
-    const slice = source.slice(index, index + bucketSize);
-    if (slice.length === 0) continue;
-
-    const avgConfidence = slice.reduce((sum, entry) => sum + entry.confidence, 0) / slice.length;
-    const startTime = new Date(slice[0].timestamp).toLocaleDateString();
-    const endTime = new Date(slice[slice.length - 1].timestamp).toLocaleDateString();
-
-    buckets.push({
-      xLabel: String(slice[slice.length - 1].timestamp),
-      yValue: Number(avgConfidence.toFixed(2)),
-      tooltip: `${avgConfidence.toFixed(1)} • ${startTime}-${endTime}`,
-      timestamp: slice[slice.length - 1].timestamp,
-    });
-  }
-
-  return buckets;
-}
-
-function MiniSparkline({
-  points,
-  lineClass,
-  pageLoadTimestamp,
-}: {
-  points: MiniSparkPoint[];
-  lineClass: string;
-  pageLoadTimestamp: number;
-}) {
-  const [hoveredIndex, setHoveredIndex] = useState<number | null>(null);
-
-  if (points.length === 0) {
-    return (
-      <div className="h-16 rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 flex items-center justify-center text-[11px] text-slate-500 dark:text-slate-400">
-        No data
-      </div>
-    );
-  }
-
-  const minValue = Math.min(...points.map((point) => point.yValue));
-  const maxValue = Math.max(...points.map((point) => point.yValue));
-  const range = Math.max(0.0001, maxValue - minValue);
-  const hoveredPoint = hoveredIndex !== null ? points[hoveredIndex] : null;
-  const x = hoveredIndex !== null
-    ? (hoveredIndex / Math.max(1, points.length - 1)) * 300
-    : null;
-  const y = hoveredPoint
-    ? 56 - ((hoveredPoint.yValue - minValue) / range) * 52
-    : null;
-
-  return (
-    <div className="h-16 rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 p-1.5 relative">
-      <svg
-        viewBox="0 0 300 60"
-        className="w-full h-full"
-        preserveAspectRatio="none"
-        onMouseMove={(event) => {
-          const bounds = event.currentTarget.getBoundingClientRect();
-          const relativeX = event.clientX - bounds.left;
-          const ratio = Math.max(0, Math.min(1, relativeX / bounds.width));
-          const index = Math.round(ratio * Math.max(0, points.length - 1));
-          setHoveredIndex(index);
-        }}
-        onMouseLeave={() => setHoveredIndex(null)}
-      >
-        <polyline
-          fill="none"
-          stroke="currentColor"
-          className={lineClass}
-          strokeWidth="2"
-          points={points
-            .map((point, index) => {
-              const chartX = (index / Math.max(1, points.length - 1)) * 300;
-              const normalized = (point.yValue - minValue) / range;
-              const chartY = 56 - normalized * 52;
-              return `${chartX},${chartY}`;
-            })
-            .join(' ')}
-        />
-        {points.map((point, index) => {
-          if (!point.timestamp || point.timestamp <= pageLoadTimestamp) {
-            return null;
-          }
-
-          const chartX = (index / Math.max(1, points.length - 1)) * 300;
-          const normalized = (point.yValue - minValue) / range;
-          const chartY = 56 - normalized * 52;
-
-          return (
-            <circle
-              key={`${point.xLabel}-${index}`}
-              cx={chartX}
-              cy={chartY}
-              r={2.2}
-              fill="currentColor"
-              className="text-emerald-500 dark:text-emerald-400"
-            />
-          );
-        })}
-        {hoveredPoint && x !== null && y !== null && (
-          <>
-            <line x1={x} y1={4} x2={x} y2={56} stroke="currentColor" className="text-slate-400 dark:text-slate-500" strokeDasharray="2 2" />
-            <circle
-              cx={x}
-              cy={y}
-              r={2.4}
-              fill="currentColor"
-              className={hoveredPoint.timestamp && hoveredPoint.timestamp > pageLoadTimestamp ? 'text-emerald-500 dark:text-emerald-400' : lineClass}
-            />
-          </>
-        )}
-      </svg>
-      {hoveredPoint && x !== null && (
-        <div
-          className="absolute -top-8 z-10 px-2 py-1 rounded-md text-[11px] bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900 whitespace-nowrap pointer-events-none"
-          style={{ left: `${(x / 300) * 100}%`, transform: 'translateX(-50%)' }}
-        >
-          {hoveredPoint.tooltip}{hoveredPoint.timestamp && hoveredPoint.timestamp > pageLoadTimestamp ? ' • New' : ''}
-        </div>
-      )}
-    </div>
-  );
+function scoreBarColor(score: number, fallingKnife: boolean): string {
+  if (fallingKnife) return 'bg-red-500';
+  if (score >= 74) return 'bg-emerald-500';
+  if (score >= 60) return 'bg-teal-500';
+  if (score >= 45) return 'bg-blue-500';
+  return 'bg-amber-500';
 }
 
 function SparklineChart({ points, pageLoadTimestamp }: { points: PricePoint[]; pageLoadTimestamp: number }) {
@@ -213,8 +106,8 @@ function SparklineChart({ points, pageLoadTimestamp }: { points: PricePoint[]; p
 
   if (points.length === 0) {
     return (
-      <div className="mb-4 h-20 w-full rounded-lg bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 p-2 flex items-center justify-center text-xs text-slate-500 dark:text-slate-400">
-        No chart data
+      <div className="mb-3 h-16 w-full rounded-lg bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 p-2 flex items-center justify-center text-xs text-slate-400">
+        Loading intraday chart...
       </div>
     );
   }
@@ -224,25 +117,20 @@ function SparklineChart({ points, pageLoadTimestamp }: { points: PricePoint[]; p
   const range = Math.max(0.0001, maxPrice - minPrice);
 
   const hoveredPoint = hoveredIndex !== null ? points[hoveredIndex] : null;
-  const x = hoveredIndex !== null
-    ? (hoveredIndex / Math.max(1, points.length - 1)) * 300
-    : null;
-  const y = hoveredPoint
-    ? 56 - ((hoveredPoint.price - minPrice) / range) * 52
-    : null;
+  const x = hoveredIndex !== null ? (hoveredIndex / Math.max(1, points.length - 1)) * 300 : null;
+  const y = hoveredPoint ? 54 - ((hoveredPoint.price - minPrice) / range) * 48 : null;
 
   return (
-    <div className="mb-4 h-20 w-full rounded-lg bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 p-2 relative">
+    <div className="mb-3 h-16 w-full rounded-lg bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 p-1.5 relative">
       <svg
-        viewBox="0 0 300 60"
+        viewBox="0 0 300 58"
         className="w-full h-full"
         preserveAspectRatio="none"
         onMouseMove={(event) => {
           const bounds = event.currentTarget.getBoundingClientRect();
           const relativeX = event.clientX - bounds.left;
           const ratio = Math.max(0, Math.min(1, relativeX / bounds.width));
-          const index = Math.round(ratio * Math.max(0, points.length - 1));
-          setHoveredIndex(index);
+          setHoveredIndex(Math.round(ratio * Math.max(0, points.length - 1)));
         }}
         onMouseLeave={() => setHoveredIndex(null)}
       >
@@ -254,54 +142,39 @@ function SparklineChart({ points, pageLoadTimestamp }: { points: PricePoint[]; p
           points={points
             .map((point, index) => {
               const chartX = (index / Math.max(1, points.length - 1)) * 300;
-              const normalized = (point.price - minPrice) / range;
-              const chartY = 56 - normalized * 52;
+              const chartY = 54 - ((point.price - minPrice) / range) * 48;
               return `${chartX},${chartY}`;
             })
             .join(' ')}
         />
-        {points.map((point, index) => {
-          if (point.timestamp <= pageLoadTimestamp) {
-            return null;
-          }
-
-          const chartX = (index / Math.max(1, points.length - 1)) * 300;
-          const normalized = (point.price - minPrice) / range;
-          const chartY = 56 - normalized * 52;
-
-          return (
-            <circle
-              key={`${point.timestamp}-${index}`}
-              cx={chartX}
-              cy={chartY}
-              r={2.4}
-              fill="currentColor"
-              className="text-emerald-500 dark:text-emerald-400"
-            />
-          );
-        })}
         {hoveredPoint && x !== null && y !== null && (
           <>
-            <line x1={x} y1={4} x2={x} y2={56} stroke="currentColor" className="text-slate-400 dark:text-slate-500" strokeDasharray="2 2" />
+            <line
+              x1={x}
+              y1={4}
+              x2={x}
+              y2={54}
+              stroke="currentColor"
+              className="text-slate-400"
+              strokeDasharray="2 2"
+            />
             <circle
               cx={x}
               cy={y}
               r={2.8}
               fill="currentColor"
-              className={hoveredPoint.timestamp > pageLoadTimestamp ? 'text-emerald-500 dark:text-emerald-400' : 'text-blue-600 dark:text-blue-400'}
+              className={hoveredPoint.timestamp > pageLoadTimestamp ? 'text-emerald-500' : 'text-blue-600'}
             />
           </>
         )}
       </svg>
       {hoveredPoint && x !== null && (
         <div
-          className="absolute -top-9 z-10 px-2 py-1 rounded-md text-xs bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900 whitespace-nowrap pointer-events-none"
-          style={{
-            left: `${(x / 300) * 100}%`,
-            transform: 'translateX(-50%)',
-          }}
+          className="absolute -top-8 z-10 px-2 py-0.5 rounded text-[11px] bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900 whitespace-nowrap pointer-events-none"
+          style={{ left: `${(x / 300) * 100}%`, transform: 'translateX(-50%)' }}
         >
-          ${formatNumber(hoveredPoint.price)} • {new Date(hoveredPoint.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}{hoveredPoint.timestamp > pageLoadTimestamp ? ' • New' : ''}
+          ${formatNumber(hoveredPoint.price)} •{' '}
+          {new Date(hoveredPoint.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
         </div>
       )}
     </div>
@@ -309,211 +182,433 @@ function SparklineChart({ points, pageLoadTimestamp }: { points: PricePoint[]; p
 }
 
 export default function TickerSection({
-  signal,
+  ticker,
+  opportunity,
+  legacySignal,
   series,
   marketState,
   sentimentSeries,
   pageLoadTimestamp,
+  onOpenThesis,
+  onOpenCorporateEvent,
+  onQuickPaperBuy,
+  hasActivePortfolio,
 }: TickerSectionProps) {
-  const [chartView, setChartView] = useState<'auto' | 'recent' | 'full'>('full');
+  const [selectedHorizon, setSelectedHorizon] = useState<RangeHorizonKey>('w52');
+  const [showDetails, setShowDetails] = useState(false);
   const [sentimentRange, setSentimentRange] = useState<SentimentRange>('days');
-  const [isSentimentCollapsed, setIsSentimentCollapsed] = useState(true);
 
-  const shouldUseFull = chartView === 'full' || (chartView === 'auto' && marketState === 'CLOSED');
-  const chartPoints = shouldUseFull ? series : series.slice(-30);
+  const currentPrice = opportunity?.valuation.currentPrice ?? legacySignal?.latestPrice ?? null;
+  const dayChangePct = opportunity?.valuation.dayChangePct ?? null;
+  const activeRange = opportunity?.valuation.ranges[selectedHorizon] ?? null;
   const latestSentiment = sentimentSeries[sentimentSeries.length - 1] ?? null;
 
-  // Calculate daily percentage change
-  const firstPrice = series[0]?.price;
-  const latestPrice = signal.latestPrice;
-  const percentChange = firstPrice && latestPrice 
-    ? ((latestPrice - firstPrice) / firstPrice) * 100 
-    : null;
-  const changeColor = percentChange !== null
-    ? percentChange >= 0 
-      ? 'text-emerald-600 dark:text-emerald-400'
-      : 'text-red-600 dark:text-red-400'
-    : 'text-gray-600 dark:text-gray-400';
-  const changeSign = percentChange !== null && percentChange >= 0 ? '+' : '';
-
-  const confidencePoints: MiniSparkPoint[] = buildConfidencePoints(sentimentSeries, sentimentRange);
-
-  const selectedPredictionList = latestSentiment
-    ? latestSentiment.futurePredictions[sentimentRange] ?? []
-    : [];
-
-  const growthPoints: MiniSparkPoint[] = selectedPredictionList
-    .map((prediction) => {
-      const horizon = Object.keys(prediction)[0];
-      const expected = prediction[horizon]?.expected ?? '0%';
-      return {
-        horizon: Number(horizon),
-        point: {
-          xLabel: horizon,
-          yValue: parseExpectedPercent(expected),
-          tooltip: `${horizon}${sentimentRange === 'days' ? 'd' : sentimentRange === 'months' ? 'm' : 'y'} • ${expected}`,
-        },
-      };
-    })
-    .sort((left, right) => left.horizon - right.horizon)
-    .map((entry) => entry.point);
+  const buyRatioPct = opportunity ? Math.round(opportunity.orderFlow.flow5d.buySellRatio * 100) : 50;
+  const sellRatioPct = 100 - buyRatioPct;
 
   return (
-    <article className="bg-white dark:bg-slate-800 border border-gray-200 dark:border-slate-700 rounded-xl p-4 sm:p-5">
-      <div className="flex items-start justify-between gap-3 mb-4">
-        <div>
-          <h2 className="text-lg font-bold">{signal.ticker}</h2>
-          <p className="text-sm text-gray-600 dark:text-gray-400">
-            Price ${formatNumber(signal.latestPrice)}
-            {percentChange !== null && (
-              <span className={`ml-2 font-semibold ${changeColor}`}>
-                {changeSign}{formatNumber(percentChange)}%
+    <article className="bg-white dark:bg-slate-800 border border-gray-200 dark:border-slate-700 rounded-xl p-4 sm:p-5 flex flex-col justify-between shadow-sm">
+      <div>
+        {/* Header */}
+        <div className="flex items-start justify-between gap-2 mb-3">
+          <div>
+            <div className="flex items-center gap-2">
+              <h2 className="text-lg font-bold tracking-tight">{ticker}</h2>
+              <span className="text-[10px] uppercase px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-700 text-slate-500 dark:text-slate-300">
+                {opportunity?.meta.marketState || marketState}
+              </span>
+            </div>
+            <div className="flex items-center gap-2 mt-0.5">
+              <span className="text-base font-semibold">
+                {currentPrice !== null ? `$${formatNumber(currentPrice)}` : 'Loading...'}
+              </span>
+              {dayChangePct !== null && (
+                <span
+                  className={`inline-flex items-center text-xs font-semibold ${
+                    dayChangePct >= 0
+                      ? 'text-emerald-600 dark:text-emerald-400'
+                      : 'text-red-600 dark:text-red-400'
+                  }`}
+                >
+                  {dayChangePct >= 0 ? <ArrowUpRight size={14} /> : <ArrowDownRight size={14} />}
+                  {dayChangePct >= 0 ? '+' : ''}
+                  {formatNumber(dayChangePct)}%
+                </span>
+              )}
+            </div>
+          </div>
+
+          <div className="flex flex-col items-end gap-1.5">
+            {opportunity ? (
+              <span
+                className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold tracking-wide ${actionPillStyle(opportunity.scoring.actionLabel)}`}
+              >
+                {opportunity.scoring.actionLabel.replace('_', ' ')}
+              </span>
+            ) : (
+              <span className="px-2.5 py-0.5 rounded-full text-[11px] bg-slate-100 dark:bg-slate-700 text-slate-500">
+                Scoring...
               </span>
             )}
-          </p>
-          <p className="text-xs text-gray-500 dark:text-gray-400 mt-0.5">
-            Trend {signal.trend}
-          </p>
-          <div className="mt-1 flex flex-wrap items-center gap-2">
-            <div className="inline-flex rounded-md border border-slate-200 dark:border-slate-600 overflow-hidden">
+            <div className="flex items-center gap-1.5 flex-wrap justify-end">
+              {hasActivePortfolio && onQuickPaperBuy && (
+                <button
+                  onClick={() => onQuickPaperBuy(ticker)}
+                  className="inline-flex items-center gap-1 text-[11px] font-semibold px-2 py-0.5 rounded-md border border-emerald-400 dark:border-emerald-700 bg-emerald-50 dark:bg-emerald-900/30 text-emerald-800 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-900/50"
+                  title="Simulate a $5,000 paper BUY order in the active portfolio"
+                >
+                  Buy $5k
+                </button>
+              )}
               <button
-                onClick={() => setChartView('auto')}
-                className={`px-2 py-0.5 text-[11px] ${chartView === 'auto' ? 'bg-blue-600 text-white' : 'bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300'}`}
+                onClick={() => onOpenCorporateEvent(ticker)}
+                className="inline-flex items-center gap-1 text-[11px] font-medium px-2 py-0.5 rounded-md border border-sky-300 dark:border-sky-700 bg-sky-50 dark:bg-sky-900/20 text-sky-800 dark:text-sky-300 hover:bg-sky-100 dark:hover:bg-sky-900/40"
+                title="Add CEO meeting or earnings call notes"
               >
-                Auto
+                <FileText size={11} />
+                + CEO
               </button>
               <button
-                onClick={() => setChartView('recent')}
-                className={`px-2 py-0.5 text-[11px] border-l border-slate-200 dark:border-slate-600 ${chartView === 'recent' ? 'bg-blue-600 text-white' : 'bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300'}`}
+                onClick={() => onOpenThesis(ticker)}
+                className="inline-flex items-center gap-1 text-[11px] font-medium px-2 py-0.5 rounded-md border border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-900/20 text-amber-800 dark:text-amber-300 hover:bg-amber-100 dark:hover:bg-amber-900/40"
               >
-                Last 30m
-              </button>
-              <button
-                onClick={() => setChartView('full')}
-                className={`px-2 py-0.5 text-[11px] border-l border-slate-200 dark:border-slate-600 ${chartView === 'full' ? 'bg-blue-600 text-white' : 'bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300'}`}
-              >
-                Daily
+                <Lightbulb size={11} />
+                {opportunity?.activeThesis ? 'Thesis' : '+ Thesis'}
               </button>
             </div>
           </div>
         </div>
-        <span className={`px-2.5 py-1 rounded-full text-xs font-semibold ${valuationPill(signal.valuation)}`}>
-          {signal.valuation}
-        </span>
-      </div>
 
-      <SparklineChart points={chartPoints} pageLoadTimestamp={pageLoadTimestamp} />
-
-      <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 text-sm mb-4">
-        <div className="p-2 rounded-lg bg-slate-50 dark:bg-slate-900">
-          <p className="text-gray-500 dark:text-gray-400">SMA 20</p>
-          <p className="font-semibold">{formatNumber(signal.sma20)}</p>
-        </div>
-        <div className="p-2 rounded-lg bg-slate-50 dark:bg-slate-900">
-          <p className="text-gray-500 dark:text-gray-400">SMA 50</p>
-          <p className="font-semibold">{formatNumber(signal.sma50)}</p>
-        </div>
-        <div className="p-2 rounded-lg bg-slate-50 dark:bg-slate-900">
-          <p className="text-gray-500 dark:text-gray-400">EMA 20</p>
-          <p className="font-semibold">{formatNumber(signal.ema20)}</p>
-        </div>
-        <div className="p-2 rounded-lg bg-slate-50 dark:bg-slate-900">
-          <p className="text-gray-500 dark:text-gray-400">Z-Score</p>
-          <p className="font-semibold">{formatNumber(signal.zScore, 3)}</p>
-        </div>
-        <div className="p-2 rounded-lg bg-slate-50 dark:bg-slate-900">
-          <p className="text-gray-500 dark:text-gray-400">Volatility</p>
-          <p className="font-semibold">{formatNumber(signal.volatility, 4)}</p>
-        </div>
-        <div className="p-2 rounded-lg bg-slate-50 dark:bg-slate-900">
-          <p className="text-gray-500 dark:text-gray-400">Confidence</p>
-          <p className="font-semibold">{signal.confidence}%</p>
-        </div>
-      </div>
-
-      <div className="mb-3">
-        <div className="flex items-center justify-between text-sm mb-1">
-          <span className="text-gray-600 dark:text-gray-400">Opportunity Score</span>
-          <span className="font-semibold">{signal.score}/100</span>
-        </div>
-        <div className="h-2 rounded-full bg-slate-200 dark:bg-slate-700 overflow-hidden">
-          <div
-            className="h-full bg-blue-600 dark:bg-blue-400"
-            style={{ width: `${signal.score}%` }}
-          />
-        </div>
-      </div>
-
-      <ul className="text-sm text-gray-600 dark:text-gray-400 space-y-1 list-disc pl-5">
-        {signal.rationale.slice(0, 3).map((reason) => (
-          <li key={reason}>{reason}</li>
-        ))}
-      </ul>
-
-      <div className="mt-4 border-t border-slate-200 dark:border-slate-700 pt-4 space-y-3">
-        <div className="flex items-center justify-between gap-2">
-          <h3 className="text-sm font-semibold text-slate-800 dark:text-slate-100">Sentiment</h3>
-          <button
-            onClick={() => setIsSentimentCollapsed(!isSentimentCollapsed)}
-            className="inline-flex items-center gap-1 text-xs px-2 py-1 rounded-md border border-slate-200 dark:border-slate-600 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-700"
-            aria-expanded={!isSentimentCollapsed}
-            aria-label={`${isSentimentCollapsed ? 'Expand' : 'Collapse'} sentiment for ${signal.ticker}`}
-          >
-            {isSentimentCollapsed ? <ChevronRight size={14} /> : <ChevronDown size={14} />}
-            {isSentimentCollapsed ? 'Show' : 'Hide'}
-          </button>
-          <div className="inline-flex rounded-md border border-slate-200 dark:border-slate-600 overflow-hidden">
-            <button
-              onClick={() => setSentimentRange('days')}
-              className={`px-2 py-0.5 text-[11px] ${sentimentRange === 'days' ? 'bg-blue-600 text-white' : 'bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300'}`}
-            >
-              DAYS
-            </button>
-            <button
-              onClick={() => setSentimentRange('months')}
-              className={`px-2 py-0.5 text-[11px] border-l border-slate-200 dark:border-slate-600 ${sentimentRange === 'months' ? 'bg-blue-600 text-white' : 'bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300'}`}
-            >
-              MONTHS
-            </button>
-            <button
-              onClick={() => setSentimentRange('years')}
-              className={`px-2 py-0.5 text-[11px] border-l border-slate-200 dark:border-slate-600 ${sentimentRange === 'years' ? 'bg-blue-600 text-white' : 'bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300'}`}
-            >
-              YEARS
-            </button>
+        {/* Falling-Knife Alert */}
+        {opportunity?.scoring.fallingKnifeFlag && (
+          <div className="mb-3 p-2.5 rounded-lg bg-red-50 dark:bg-red-900/30 border border-red-200 dark:border-red-800 flex items-start gap-2 text-xs text-red-700 dark:text-red-300">
+            <AlertTriangle size={15} className="shrink-0 mt-0.5" />
+            <span>
+              <strong>Falling-Knife Guardrail Active:</strong> Near 52w low with heavy net outflow and downward 50d trend. Score capped.
+            </span>
           </div>
-        </div>
+        )}
 
-        {!isSentimentCollapsed && (
-          <>
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-              <div>
-                <p className="text-xs text-slate-500 dark:text-slate-400 mb-1">Confidence History</p>
-                <MiniSparkline
-                  points={confidencePoints}
-                  lineClass="text-violet-600 dark:text-violet-400"
-                  pageLoadTimestamp={pageLoadTimestamp}
-                />
+        {/* Composite Opportunity Score */}
+        {opportunity && (
+          <div className="mb-3">
+            <div className="flex items-center justify-between text-xs mb-1">
+              <span className="font-semibold text-slate-700 dark:text-slate-200">
+                Opportunity Score
+              </span>
+              <div className="flex items-center gap-2">
+                <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                  Data {Math.round(opportunity.scoring.dataCompleteness * 100)}%
+                </span>
+                <span className="font-bold text-sm">{opportunity.scoring.opportunityScore}/100</span>
               </div>
-              <div>
-                <p className="text-xs text-slate-500 dark:text-slate-400 mb-1">Expected Growth ({sentimentRange.toUpperCase()})</p>
-                <MiniSparkline
-                  points={growthPoints}
-                  lineClass="text-emerald-600 dark:text-emerald-400"
-                  pageLoadTimestamp={pageLoadTimestamp}
-                />
+            </div>
+            <div className="h-2 rounded-full bg-slate-200 dark:bg-slate-700 overflow-hidden">
+              <div
+                className={`h-full transition-all ${scoreBarColor(opportunity.scoring.opportunityScore, opportunity.scoring.fallingKnifeFlag)}`}
+                style={{ width: `${opportunity.scoring.opportunityScore}%` }}
+              />
+            </div>
+          </div>
+        )}
+
+        {/* Multi-Horizon High/Low Range Panel */}
+        {opportunity && activeRange && (
+          <div className="mb-3 p-3 rounded-lg bg-slate-50 dark:bg-slate-900/70 border border-slate-200 dark:border-slate-700">
+            <div className="flex items-center justify-between mb-2">
+              <span className="text-xs font-semibold text-slate-700 dark:text-slate-200">
+                High / Low Value Range
+              </span>
+              <div className="inline-flex rounded-md border border-slate-200 dark:border-slate-600 overflow-hidden">
+                {(['d30', 'd90', 'w52', 'y2'] as const).map((key) => (
+                  <button
+                    key={key}
+                    onClick={() => setSelectedHorizon(key)}
+                    className={`px-2 py-0.5 text-[10px] font-semibold uppercase ${
+                      selectedHorizon === key
+                        ? 'bg-blue-600 text-white'
+                        : 'bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300'
+                    }`}
+                  >
+                    {key === 'd30' ? '30d' : key === 'd90' ? '90d' : key === 'w52' ? '52w' : '2y'}
+                  </button>
+                ))}
               </div>
             </div>
 
-            {latestSentiment && (
-              <div className="rounded-md bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 p-2.5">
-                <p className="text-xs text-slate-500 dark:text-slate-400 mb-1">
-                  Reputation: <span className="font-semibold text-slate-700 dark:text-slate-200">{latestSentiment.reputation}</span>
+            <div className="flex justify-between text-[11px] text-slate-500 dark:text-slate-400 mb-1">
+              <span>Low ${formatNumber(activeRange.low)}</span>
+              <span className="font-semibold text-slate-800 dark:text-slate-100">
+                {Math.round(activeRange.rangePosition * 100)}% of range
+              </span>
+              <span>High ${formatNumber(activeRange.high)}</span>
+            </div>
+
+            <div className="relative h-2.5 rounded-full bg-gradient-to-r from-emerald-400 via-amber-300 to-red-400 dark:from-emerald-600 dark:via-amber-500 dark:to-red-600 mb-2.5">
+              <div
+                className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-3.5 h-3.5 rounded-full bg-slate-900 dark:bg-white border-2 border-white dark:border-slate-900 shadow"
+                style={{ left: `${Math.max(3, Math.min(97, activeRange.rangePosition * 100))}%` }}
+              />
+            </div>
+
+            <div className="grid grid-cols-3 gap-2 text-center text-[11px]">
+              <div className="rounded bg-white dark:bg-slate-800 p-1.5 border border-slate-200 dark:border-slate-700">
+                <p className="text-slate-500 dark:text-slate-400">Upside to High</p>
+                <p className="font-bold text-emerald-600 dark:text-emerald-400">
+                  +{formatNumber(activeRange.upsideToHighPct, 1)}%
                 </p>
-                <p className="text-xs text-slate-600 dark:text-slate-300">{latestSentiment.sentimentText}</p>
+              </div>
+              <div className="rounded bg-white dark:bg-slate-800 p-1.5 border border-slate-200 dark:border-slate-700">
+                <p className="text-slate-500 dark:text-slate-400">To Low</p>
+                <p className="font-bold text-red-600 dark:text-red-400">
+                  -{formatNumber(activeRange.downsideToLowPct, 1)}%
+                </p>
+              </div>
+              <div className="rounded bg-white dark:bg-slate-800 p-1.5 border border-slate-200 dark:border-slate-700">
+                <p className="text-slate-500 dark:text-slate-400">Up/Down Ratio</p>
+                <p className="font-bold text-slate-800 dark:text-slate-100">
+                  {formatNumber(activeRange.upsideDownsideRatio, 2)}x
+                </p>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Order Inflow / Outflow Panel */}
+        {opportunity && (
+          <div className="mb-3 p-3 rounded-lg bg-slate-50 dark:bg-slate-900/70 border border-slate-200 dark:border-slate-700">
+            <div className="flex items-center justify-between gap-2 mb-2">
+              <span className="text-xs font-semibold text-slate-700 dark:text-slate-200">
+                Order Inflow / Outflow
+              </span>
+              <div className="flex items-center gap-1.5">
+                {opportunity.orderFlow.accumulationDivergence && (
+                  <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-semibold bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-300">
+                    <Sparkles size={10} />
+                    Accumulation
+                  </span>
+                )}
+                <span
+                  className={`px-2 py-0.5 rounded text-[10px] font-bold ${flowBadgeStyle(opportunity.orderFlow.flowLabel)}`}
+                >
+                  {opportunity.orderFlow.flowLabel.replace('_', ' ')}
+                </span>
+              </div>
+            </div>
+
+            <div className="flex justify-between text-[11px] mb-1">
+              <span className="text-emerald-600 dark:text-emerald-400 font-semibold">
+                5d Inflow {buyRatioPct}%
+              </span>
+              <span
+                className={`font-bold ${
+                  opportunity.orderFlow.flow5d.netInflowUsd >= 0
+                    ? 'text-emerald-600 dark:text-emerald-400'
+                    : 'text-red-600 dark:text-red-400'
+                }`}
+              >
+                Net {formatCompactUsd(opportunity.orderFlow.flow5d.netInflowUsd)}
+              </span>
+              <span className="text-red-600 dark:text-red-400 font-semibold">
+                Outflow {sellRatioPct}%
+              </span>
+            </div>
+
+            <div className="h-2 rounded-full overflow-hidden flex bg-slate-200 dark:bg-slate-700 mb-2">
+              <div className="bg-emerald-500 h-full" style={{ width: `${buyRatioPct}%` }} />
+              <div className="bg-red-500 h-full" style={{ width: `${sellRatioPct}%` }} />
+            </div>
+
+            <div className="grid grid-cols-4 gap-1.5 text-center text-[11px]">
+              <div className="rounded bg-white dark:bg-slate-800 p-1 border border-slate-200 dark:border-slate-700">
+                <p className="text-[10px] text-slate-500">CMF-20</p>
+                <p className="font-semibold">{formatNumber(opportunity.orderFlow.cmf20, 3)}</p>
+              </div>
+              <div className="rounded bg-white dark:bg-slate-800 p-1 border border-slate-200 dark:border-slate-700">
+                <p className="text-[10px] text-slate-500">MFI-14</p>
+                <p className="font-semibold">{formatNumber(opportunity.orderFlow.mfi14, 1)}</p>
+              </div>
+              <div className="rounded bg-white dark:bg-slate-800 p-1 border border-slate-200 dark:border-slate-700">
+                <p className="text-[10px] text-slate-500">RVOL</p>
+                <p className="font-semibold">{formatNumber(opportunity.orderFlow.rvol20, 2)}x</p>
+              </div>
+              <div className="rounded bg-white dark:bg-slate-800 p-1 border border-slate-200 dark:border-slate-700">
+                <p className="text-[10px] text-slate-500">VWAP Gap</p>
+                <p className="font-semibold">
+                  {opportunity.orderFlow.vwapGapPct !== null
+                    ? `${opportunity.orderFlow.vwapGapPct >= 0 ? '+' : ''}${formatNumber(opportunity.orderFlow.vwapGapPct, 1)}%`
+                    : '—'}
+                </p>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Active User Thesis Strip */}
+        {opportunity?.activeThesis && (
+          <div className="mb-3 p-2.5 rounded-lg bg-amber-50/70 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 text-xs">
+            <div className="flex items-center justify-between mb-1">
+              <span className="font-semibold text-amber-900 dark:text-amber-200">
+                Your Thesis: {opportunity.activeThesis.direction} ({opportunity.activeThesis.conviction}/10)
+              </span>
+              <span className="text-[11px] font-semibold text-amber-800 dark:text-amber-300">
+                Growth {opportunity.activeThesis.productGrowthScore >= 0 ? '+' : ''}
+                {Math.round(opportunity.activeThesis.productGrowthScore * 100)}%
+                {opportunity.activeThesis.targetPrice ? ` • Target $${opportunity.activeThesis.targetPrice}` : ''}
+              </span>
+            </div>
+            <p className="text-[11px] text-slate-700 dark:text-slate-300 line-clamp-2">
+              {opportunity.activeThesis.thesisNotes}
+            </p>
+          </div>
+        )}
+
+        {/* Intraday Sparkline */}
+        <SparklineChart points={series} pageLoadTimestamp={pageLoadTimestamp} />
+
+        {/* Rationale & Risk Flags */}
+        {opportunity && (
+          <div className="space-y-1.5 mb-3">
+            {opportunity.scoring.riskFlags.map((flag) => (
+              <p
+                key={flag}
+                className="text-[11px] text-red-600 dark:text-red-400 flex items-start gap-1.5"
+              >
+                <AlertTriangle size={12} className="shrink-0 mt-0.5" />
+                <span>{flag}</span>
+              </p>
+            ))}
+            <ul className="text-xs text-slate-600 dark:text-slate-400 space-y-1 list-disc pl-4">
+              {opportunity.scoring.rationale.slice(0, 3).map((reason) => (
+                <li key={reason}>{reason}</li>
+              ))}
+            </ul>
+          </div>
+        )}
+      </div>
+
+      {/* Expandable Pillars, Technicals & Legacy Sentiment */}
+      <div className="border-t border-slate-200 dark:border-slate-700 pt-2.5">
+        <button
+          onClick={() => setShowDetails((prev) => !prev)}
+          className="w-full flex items-center justify-between text-xs font-medium text-slate-600 dark:text-slate-300 hover:text-blue-600 dark:hover:text-blue-400"
+        >
+          <span>5-Pillar Weights, Technicals & Sentiment History</span>
+          {showDetails ? <ChevronDown size={15} /> : <ChevronRight size={15} />}
+        </button>
+
+        {showDetails && opportunity && (
+          <div className="mt-3 space-y-3 text-xs">
+            {/* 5 Pillars */}
+            <div className="grid grid-cols-5 gap-1 text-center">
+              {(
+                [
+                  ['High/Low', opportunity.scoring.pillars.highLowValue],
+                  ['Flow', opportunity.scoring.pillars.orderFlow],
+                  ['Thesis', opportunity.scoring.pillars.userThesis],
+                  ['CEO/News', opportunity.scoring.pillars.corporateEvents],
+                  ['Reddit', opportunity.scoring.pillars.reddit],
+                ] as const
+              ).map(([label, detail]) => (
+                <div
+                  key={label}
+                  className={`p-1.5 rounded border ${
+                    detail.available
+                      ? 'bg-slate-50 dark:bg-slate-900 border-slate-200 dark:border-slate-700'
+                      : 'bg-slate-50/40 dark:bg-slate-900/30 border-dashed border-slate-200 dark:border-slate-700 opacity-60'
+                  }`}
+                >
+                  <p className="text-[10px] text-slate-500">{label}</p>
+                  <p className="font-bold">
+                    {detail.available && detail.score !== null ? detail.score : '—'}
+                  </p>
+                  <p className="text-[9px] text-slate-400">
+                    {detail.available ? `${Math.round(detail.effectiveWeight * 100)}% wt` : 'sync'}
+                  </p>
+                </div>
+              ))}
+            </div>
+
+            {/* Qualitative Evidence (Reddit & CEO/News/SEC) */}
+            {opportunity.qualitative &&
+              (opportunity.qualitative.topCorporate.length > 0 ||
+                opportunity.qualitative.topReddit.length > 0) && (
+                <div className="rounded-md bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 p-2.5 space-y-2">
+                  <div className="flex items-center justify-between text-[11px] font-semibold text-slate-700 dark:text-slate-200">
+                    <span>
+                      Qualitative Signals ({opportunity.qualitative.corporateDocCount} CEO/News/SEC •{' '}
+                      {opportunity.qualitative.redditDocCount} Reddit)
+                    </span>
+                  </div>
+                  <div className="space-y-1.5">
+                    {[
+                      ...opportunity.qualitative.topCorporate.slice(0, 2),
+                      ...opportunity.qualitative.topReddit.slice(0, 1),
+                    ].map((doc) => (
+                      <div key={doc.id} className="text-[11px] leading-snug">
+                        <span className="inline-block px-1.5 py-0.5 mr-1.5 rounded text-[9px] font-bold bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-200">
+                          {doc.sourceType.replace('_', ' ')}
+                        </span>
+                        <span className="text-slate-700 dark:text-slate-200">{doc.title}</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+            {/* Technicals */}
+            <div className="grid grid-cols-3 gap-2">
+              <div className="p-2 rounded bg-slate-50 dark:bg-slate-900">
+                <p className="text-[10px] text-slate-500">SMA 50 / 200</p>
+                <p className="font-semibold">
+                  ${formatNumber(opportunity.valuation.technicals.sma50, 1)} / $
+                  {formatNumber(opportunity.valuation.technicals.sma200, 1)}
+                </p>
+              </div>
+              <div className="p-2 rounded bg-slate-50 dark:bg-slate-900">
+                <p className="text-[10px] text-slate-500">RSI-14 / ATR%</p>
+                <p className="font-semibold">
+                  {formatNumber(opportunity.valuation.technicals.rsi14, 1)} /{' '}
+                  {formatNumber(opportunity.valuation.technicals.atr14Pct, 1)}%
+                </p>
+              </div>
+              <div className="p-2 rounded bg-slate-50 dark:bg-slate-900">
+                <p className="text-[10px] text-slate-500">Rel Str vs SPY</p>
+                <p className="font-semibold">
+                  {opportunity.valuation.technicals.relativeStrengthVsBenchmark20dPct !== null
+                    ? `${opportunity.valuation.technicals.relativeStrengthVsBenchmark20dPct >= 0 ? '+' : ''}${formatNumber(opportunity.valuation.technicals.relativeStrengthVsBenchmark20dPct, 1)}%`
+                    : '—'}
+                </p>
+              </div>
+            </div>
+
+            {/* Legacy Sentiment Summary */}
+            {latestSentiment && (
+              <div className="rounded-md bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 p-2.5 space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-[11px] font-semibold text-slate-700 dark:text-slate-200">
+                    Legacy Momentum Signal ({latestSentiment.reputation})
+                  </span>
+                  <div className="inline-flex rounded border border-slate-200 dark:border-slate-600 overflow-hidden">
+                    {(['days', 'months', 'years'] as const).map((range) => (
+                      <button
+                        key={range}
+                        onClick={() => setSentimentRange(range)}
+                        className={`px-1.5 py-0.5 text-[10px] uppercase ${
+                          sentimentRange === range ? 'bg-blue-600 text-white' : ''
+                        }`}
+                      >
+                        {range}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <p className="text-[11px] text-slate-600 dark:text-slate-300">
+                  {latestSentiment.sentimentText}
+                </p>
               </div>
             )}
-          </>
+          </div>
         )}
       </div>
     </article>
