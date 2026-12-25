@@ -2,7 +2,7 @@ import React, { useState, useRef, useCallback, useReducer, useMemo } from 'react
 import { Stage, Layer, Line, Rect, Text as KonvaText, Group as KonvaGroup, Arrow as KonvaArrow } from 'react-konva';
 import { AssetType, CanvasObject, Connection } from '../types';
 import { COLORS, SVG_ASSETS, ARCHITECTURE_COMPONENTS } from '../constants';
-import { Star, Palette, Trash2, Layers, Network, Server, Database, Cloud, Cpu, HardDrive, Globe, Smartphone, Monitor, Shield, Activity, Plus, ChevronDown, ChevronUp, ZoomIn, ZoomOut, RotateCcw, GitBranch, Scale, FileCode2, ZapOff, X, Boxes, Workflow, Pencil, PanelLeftClose, PanelLeftOpen } from 'lucide-react';
+import { Star, Palette, Trash2, Layers, Network, Server, Database, Cloud, Cpu, HardDrive, Globe, Smartphone, Monitor, Shield, Activity, Plus, ChevronDown, ChevronUp, ZoomIn, ZoomOut, RotateCcw, GitBranch, Scale, FileCode2, ZapOff, X, Boxes, Workflow, Pencil, PanelLeftClose, PanelLeftOpen, ArrowLeftRight, Tag as TagIcon } from 'lucide-react';
 import { useAuth } from './AuthProvider';
 import AuthProviders from './AuthProviders';
 import { toast } from 'sonner';
@@ -182,6 +182,13 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, onAcce
     );
   }, [activeName]);
   const [activeConnectionIndex, setActiveConnectionIndex] = useState<number | null>(null);
+  const [hoveredConnectionIndex, setHoveredConnectionIndex] = useState<number | null>(null);
+  const [editingConnectionIndex, setEditingConnectionIndex] = useState<number | null>(null);
+  const [connectionEditWorldPos, setConnectionEditWorldPos] = useState<{ x: number; y: number } | null>(null);
+  const [connectionEditOriginalName, setConnectionEditOriginalName] = useState<string>('');
+  const connectionInlineInputRef = useRef<HTMLInputElement | null>(null);
+  const [labelMode, setLabelMode] = useState<'all' | 'focus'>('all');
+  const [isDarkMode, setIsDarkMode] = useState<boolean>(true);
   const [selectedColor, setSelectedColor] = useState('#4ECDC4');
   const [selectedConnectionType, setSelectedConnectionType] = useState<ConnectionType>(ConnectionType.DEFAULT);
   const [selectedLinePattern, setSelectedLinePattern] = useState<'orthogonal' | 'curved' | 'stepped' | 'straight'>('curved');
@@ -194,6 +201,78 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, onAcce
   const [desktopPanelWidth, setDesktopPanelWidth] = useState<number>(LEFT_PANEL_DEFAULT);
   const [desktopPanelCollapsed, setDesktopPanelCollapsed] = useState<boolean>(false);
   const [isResizingLeftPanel, setIsResizingLeftPanel] = useState<boolean>(false);
+
+  // Sync Konva canvas styling with the active Tailwind dark/light theme
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    const syncTheme = () => setIsDarkMode(document.documentElement.classList.contains('dark'));
+    syncTheme();
+    const observer = new MutationObserver(syncTheme);
+    observer.observe(document.documentElement, { attributes: true, attributeFilter: ['class'] });
+    return () => observer.disconnect();
+  }, []);
+
+  // Keep inline connection editor state aligned with valid selection
+  useEffect(() => {
+    if (
+      editingConnectionIndex !== null &&
+      (editingConnectionIndex < 0 || editingConnectionIndex >= canvasState.connections.length)
+    ) {
+      setEditingConnectionIndex(null);
+      setConnectionEditWorldPos(null);
+    }
+    if (
+      activeConnectionIndex !== null &&
+      (activeConnectionIndex < 0 || activeConnectionIndex >= canvasState.connections.length)
+    ) {
+      setActiveConnectionIndex(null);
+    }
+  }, [activeConnectionIndex, editingConnectionIndex, canvasState.connections.length]);
+
+  const updateConnectionByIndex = useCallback(
+    (index: number, updates: Partial<Connection>) => {
+      dispatch({ type: 'UPDATE_CONNECTION', index, updates });
+    },
+    [],
+  );
+
+  const startConnectionInlineEdit = useCallback(
+    (index: number, worldPos: { x: number; y: number }) => {
+      const targetConn = canvasState.connections[index];
+      if (!targetConn) return;
+      setActiveConnectionIndex(index);
+      setActiveName(null);
+      setActiveGroupId(null);
+      setEditingTextName(null);
+      setTextInputPosition(null);
+      setConnectionEditOriginalName(targetConn.name || '');
+      setEditingConnectionIndex(index);
+      setConnectionEditWorldPos(worldPos);
+      requestAnimationFrame(() => {
+        connectionInlineInputRef.current?.focus();
+        connectionInlineInputRef.current?.select();
+      });
+    },
+    [canvasState.connections],
+  );
+
+  const reverseConnectionDirection = useCallback(
+    (index: number) => {
+      const targetConn = canvasState.connections[index];
+      if (!targetConn) return;
+      dispatch({
+        type: 'UPDATE_CONNECTION',
+        index,
+        updates: {
+          from: targetConn.to,
+          to: targetConn.from,
+          fromPoint: targetConn.toPoint,
+          toPoint: targetConn.fromPoint,
+        },
+      });
+    },
+    [canvasState.connections],
+  );
 
   // Hydrate desktop left-panel preferences from localStorage after mount (SSR-safe)
   useEffect(() => {
@@ -873,13 +952,12 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, onAcce
     if (!obj) return;
 
     // Find all connections involving this object
-    const connectionsToUpdate = canvasState.connections.filter(
-      conn => conn.from === objName || conn.to === objName
-    );
+    canvasState.connections.forEach((conn, idx) => {
+      const { from, to } = getConnectionEndpoints(conn);
+      if (from !== objName && to !== objName) return;
 
-    connectionsToUpdate.forEach(conn => {
-      const fromObj = canvasState.objects.find(o => o.name === conn.from);
-      const toObj = canvasState.objects.find(o => o.name === conn.to);
+      const fromObj = canvasState.objects.find(o => o.name === from);
+      const toObj = canvasState.objects.find(o => o.name === to);
       
       if (fromObj && toObj) {
         const optimalAnchors = findOptimalAnchors(fromObj, toObj);
@@ -887,7 +965,7 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, onAcce
         // Update the connection with optimal anchor points
         dispatch({
           type: 'UPDATE_CONNECTION',
-          name: conn.name,
+          index: idx,
           updates: {
             fromPoint: optimalAnchors.fromPoint,
             toPoint: optimalAnchors.toPoint
@@ -922,11 +1000,12 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, onAcce
       const typeDef = getConnectionTypeDefinition(selectedConnectionType);
       const defaultStyle = typeDef?.defaultStyle;
       const defaultData = getDefaultConnectionData(selectedConnectionType);
+      const nextConnectionIndex = canvasState.connections.length;
       
       dispatch({
         type: 'ADD_CONNECTION',
         payload: {
-          name: `${connectionDragStart.objName} → ${targetObj.name}`,
+          name: '',
           connectionType: selectedConnectionType,
           connectionData: defaultData,
           from: connectionDragStart.objName,
@@ -942,7 +1021,9 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, onAcce
           },
         }
       });
-      setActiveName(targetObj.name);
+      setActiveName(null);
+      setActiveGroupId(null);
+      setActiveConnectionIndex(nextConnectionIndex);
     } else {
       // No target found - duplicate the source object at cursor position
       const sourceObj = canvasState.objects.find(o => o.name === connectionDragStart.objName);
@@ -967,7 +1048,7 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, onAcce
         dispatch({
           type: 'ADD_CONNECTION',
           payload: {
-            name: `${connectionDragStart.objName} → ${newName}`,
+            name: '',
             connectionType: selectedConnectionType,
             connectionData: defaultData,
             from: connectionDragStart.objName,
@@ -1038,7 +1119,7 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, onAcce
     const shiftedObjects = canvasState.objects.map((o) =>
       movedSet.has(o.name) ? { ...o, x: o.x + deltaX, y: o.y + deltaY } : o,
     );
-    canvasState.connections.forEach((conn) => {
+    canvasState.connections.forEach((conn, idx) => {
       const { from, to } = getConnectionEndpoints(conn);
       if (!movedSet.has(from) && !movedSet.has(to)) return;
       const fromObj = shiftedObjects.find((o) => o.name === from);
@@ -1048,7 +1129,7 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, onAcce
       if (conn.fromPoint !== optimalAnchors.fromPoint || conn.toPoint !== optimalAnchors.toPoint) {
         dispatch({
           type: 'UPDATE_CONNECTION',
-          name: conn.name,
+          index: idx,
           updates: {
             fromPoint: optimalAnchors.fromPoint,
             toPoint: optimalAnchors.toPoint,
@@ -1119,6 +1200,34 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, onAcce
     return { x: (p1.x + p2.x) / 2, y: (p1.y + p2.y) / 2 };
   };
 
+  // Zoom around a specific viewport point (anchorX, anchorY) so that world point stays fixed on screen
+  const zoomAroundPoint = useCallback(
+    (nextScale: number, anchorX: number, anchorY: number) => {
+      const stage = stageRef.current;
+      const oldScale = stage ? stage.scaleX() : scale;
+      const clampedScale = Math.max(SCALE_MIN, Math.min(SCALE_MAX, nextScale));
+      if (Math.abs(clampedScale - oldScale) < 1e-6) return;
+
+      const currentX = stage ? stage.x() : canvasState.x;
+      const currentY = stage ? stage.y() : canvasState.y;
+      const worldX = (anchorX - currentX) / oldScale;
+      const worldY = (anchorY - currentY) / oldScale;
+
+      const newPos = {
+        x: anchorX - worldX * clampedScale,
+        y: anchorY - worldY * clampedScale,
+      };
+
+      if (stage) {
+        stage.scale({ x: clampedScale, y: clampedScale });
+        stage.position(newPos);
+      }
+      setScale(clampedScale);
+      dispatch({ type: 'UPDATE_STAGE', payload: newPos });
+    },
+    [scale, canvasState.x, canvasState.y],
+  );
+
   // Handle wheel zoom (for desktop)
   const handleWheel = (e: any) => {
     e.evt.preventDefault();
@@ -1128,24 +1237,9 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, onAcce
     const pointer = stage.getPointerPosition();
     if (!pointer) return;
 
-    const oldScale = scale;
-    const mousePointTo = {
-      x: (pointer.x - stage.x()) / oldScale,
-      y: (pointer.y - stage.y()) / oldScale,
-    };
-
-    // Zoom in or out based on wheel direction
+    const oldScale = stage.scaleX();
     const direction = e.evt.deltaY > 0 ? -1 : 1;
-    const newScale = Math.max(SCALE_MIN, Math.min(SCALE_MAX, oldScale + direction * SCALE_STEP));
-
-    setScale(newScale);
-
-    // Adjust position to zoom towards pointer
-    const newPos = {
-      x: pointer.x - mousePointTo.x * newScale,
-      y: pointer.y - mousePointTo.y * newScale,
-    };
-    dispatch({ type: 'UPDATE_STAGE', payload: newPos });
+    zoomAroundPoint(oldScale + direction * SCALE_STEP, pointer.x, pointer.y);
   };
 
   // Handle pinch zoom touch start
@@ -1154,7 +1248,8 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, onAcce
     const touch2 = e.evt.touches[1];
 
     if (touch1 && touch2) {
-      // Two fingers detected - start pinch tracking
+      // Stop any active 1-finger stage drag so pinch doesn't fight Konva drag
+      stageRef.current?.stopDrag();
       const p1 = { x: touch1.clientX, y: touch1.clientY };
       const p2 = { x: touch2.clientX, y: touch2.clientY };
       lastCenter.current = getCenter(p1, p2);
@@ -1172,40 +1267,34 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, onAcce
       const stage = stageRef.current;
       if (!stage) return;
 
+      const rect = containerRef.current?.getBoundingClientRect();
+      if (!rect) return;
+
       const p1 = { x: touch1.clientX, y: touch1.clientY };
       const p2 = { x: touch2.clientX, y: touch2.clientY };
       const newCenter = getCenter(p1, p2);
       const newDist = getDistance(p1, p2);
 
-      // Calculate scale change
+      const oldScale = stage.scaleX();
       const scaleFactor = newDist / lastDist.current;
-      const oldScale = scale;
       const newScale = Math.max(SCALE_MIN, Math.min(SCALE_MAX, oldScale * scaleFactor));
 
-      // Get the stage container position
-      const rect = containerRef.current?.getBoundingClientRect();
-      if (!rect) return;
-
-      // Calculate the point to zoom towards (center of pinch relative to stage)
+      // World point under the previous pinch midpoint stays pinned under the new pinch midpoint
       const pointTo = {
-        x: (newCenter.x - rect.left - stage.x()) / oldScale,
-        y: (newCenter.y - rect.top - stage.y()) / oldScale,
+        x: (lastCenter.current.x - rect.left - stage.x()) / oldScale,
+        y: (lastCenter.current.y - rect.top - stage.y()) / oldScale,
       };
 
-      // Calculate pan offset
-      const dx = newCenter.x - lastCenter.current.x;
-      const dy = newCenter.y - lastCenter.current.y;
-
-      // Update position to zoom towards center and apply pan
       const newPos = {
-        x: newCenter.x - rect.left - pointTo.x * newScale + dx,
-        y: newCenter.y - rect.top - pointTo.y * newScale + dy,
+        x: newCenter.x - rect.left - pointTo.x * newScale,
+        y: newCenter.y - rect.top - pointTo.y * newScale,
       };
 
+      stage.scale({ x: newScale, y: newScale });
+      stage.position(newPos);
       setScale(newScale);
       dispatch({ type: 'UPDATE_STAGE', payload: newPos });
 
-      // Update tracking values
       lastCenter.current = newCenter;
       lastDist.current = newDist;
     }
@@ -1217,15 +1306,21 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, onAcce
     lastDist.current = 0;
   };
 
-  // Zoom control functions
+  // Zoom control functions (always zoom around current viewport center so center stays centered)
   const zoomIn = () => {
-    const newScale = Math.min(SCALE_MAX, scale + SCALE_STEP * 2);
-    setScale(newScale);
+    const stage = stageRef.current;
+    const oldScale = stage ? stage.scaleX() : scale;
+    const cx = (stage ? stage.width() : stageDimensions.width) / 2;
+    const cy = (stage ? stage.height() : stageDimensions.height) / 2;
+    zoomAroundPoint(oldScale + SCALE_STEP * 2, cx, cy);
   };
 
   const zoomOut = () => {
-    const newScale = Math.max(SCALE_MIN, scale - SCALE_STEP * 2);
-    setScale(newScale);
+    const stage = stageRef.current;
+    const oldScale = stage ? stage.scaleX() : scale;
+    const cx = (stage ? stage.width() : stageDimensions.width) / 2;
+    const cy = (stage ? stage.height() : stageDimensions.height) / 2;
+    zoomAroundPoint(oldScale - SCALE_STEP * 2, cx, cy);
   };
 
   const fitToViewport = useCallback(() => {
@@ -1940,7 +2035,7 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, onAcce
           </button>
         )}
         <div className="absolute bottom-4 left-4 md:bottom-auto md:left-auto md:top-4 md:right-4 flex gap-2 z-[1001]">
-           {(activeName || activeGroupId || activeConnectionIndex !== null) && (
+           {(activeName || activeGroupId) && (
               <button 
                 onClick={(e) => { 
                   e.stopPropagation(); 
@@ -1948,8 +2043,6 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, onAcce
                     removeObject(activeName);
                   } else if (activeGroupId) {
                     removeDesignGroup(activeGroupId);
-                  } else if (activeConnectionIndex !== null) {
-                    removeConnection(activeConnectionIndex);
                   }
                 }}
                 className="p-2 bg-red-100 dark:bg-red-900/40 text-red-600 dark:text-red-400 rounded-full hover:bg-red-200 dark:hover:bg-red-900/60 transition-colors shadow-lg"
@@ -2072,6 +2165,26 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, onAcce
             >
               <GitBranch size={13} />
               <span>{forceLinePattern === 'orthogonal' ? 'Ortho Bus' : forceLinePattern === 'curved' ? 'Curved' : 'Routing'}</span>
+            </button>
+
+            {/* Connection Labels Visibility Toggle */}
+            <button
+              type="button"
+              data-testid="connection-label-mode-toggle"
+              onClick={() => setLabelMode((m) => (m === 'all' ? 'focus' : 'all'))}
+              title={
+                labelMode === 'all'
+                  ? 'Connection labels: Always visible (click for Hover & Flow only)'
+                  : 'Connection labels: Hover & active flow only (click to show all)'
+              }
+              className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg font-medium transition-colors ${
+                labelMode === 'focus'
+                  ? 'bg-amber-600 text-white'
+                  : 'text-gray-700 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-neutral-800'
+              }`}
+            >
+              <TagIcon size={13} />
+              <span>{labelMode === 'focus' ? 'Hover Labels' : 'Labels'}</span>
             </button>
 
             {/* ADRs */}
@@ -2251,6 +2364,8 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, onAcce
               setActiveName(null);
               setActiveGroupId(null);
               setActiveConnectionIndex(null);
+              setEditingConnectionIndex(null);
+              setConnectionEditWorldPos(null);
               setEditingTextName(null);
               setTextInputPosition(null);
             }
@@ -2288,6 +2403,8 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, onAcce
               setActiveName(null);
               setActiveGroupId(null);
               setActiveConnectionIndex(null);
+              setEditingConnectionIndex(null);
+              setConnectionEditWorldPos(null);
               setEditingTextName(null);
               setTextInputPosition(null);
             }
@@ -2462,15 +2579,29 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, onAcce
                   : null)
               }
               activeConnectionIndex={activeConnectionIndex}
+              hoveredConnectionIndex={hoveredConnectionIndex}
+              editingConnectionIndex={editingConnectionIndex}
               highlightedIndices={flowEdgeSet}
               stepMap={activeStepMap}
               brokenIndices={brokenEdgeSet}
               mitigatedIndices={mitigatedEdgeSet}
               forceLinePattern={forceLinePattern}
+              labelMode={labelMode}
+              isDarkMode={isDarkMode}
               onConnectionClick={(index) => {
                 setActiveConnectionIndex(index);
                 setActiveName(null);
                 setActiveGroupId(null);
+                if (editingConnectionIndex !== null && editingConnectionIndex !== index) {
+                  setEditingConnectionIndex(null);
+                  setConnectionEditWorldPos(null);
+                }
+              }}
+              onConnectionDoubleClick={(index, worldPos) => {
+                startConnectionInlineEdit(index, worldPos);
+              }}
+              onConnectionHover={(index) => {
+                setHoveredConnectionIndex(index);
               }}
             />
             
@@ -2640,6 +2771,227 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, onAcce
             />
           );
         })()}
+
+        {/* Floating Connection Editor Bar (shown when an edge is selected) */}
+        {activeConnectionIndex !== null && canvasState.connections[activeConnectionIndex] && (() => {
+          const activeConn = canvasState.connections[activeConnectionIndex];
+          const currentType = (activeConn.connectionType as ConnectionType) || ConnectionType.DEFAULT;
+          const currentPattern = (forceLinePattern || activeConn.uidata?.linePattern || 'orthogonal') as
+            | 'curved'
+            | 'orthogonal'
+            | 'stepped'
+            | 'straight';
+          const hasBottomBanner = Boolean(activeFlow || outageSim || flowDraft);
+
+          return (
+            <div
+              data-testid="connection-editor-bar"
+              onMouseDown={(e) => e.stopPropagation()}
+              className={`absolute left-1/2 -translate-x-1/2 z-40 flex flex-wrap items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-2xl bg-white/95 dark:bg-neutral-900/95 backdrop-blur-md border border-gray-200 dark:border-neutral-700 shadow-2xl text-xs w-max max-w-[calc(100%-24px)] md:max-w-[calc(100%-112px)] ${
+                hasBottomBanner ? 'bottom-[86px]' : 'bottom-4'
+              }`}
+            >
+              {/* Inline Label Text Input */}
+              <div className="relative flex items-center">
+                <Pencil size={12} className="absolute left-2.5 text-teal-600 dark:text-teal-400 pointer-events-none" />
+                <input
+                  type="text"
+                  data-testid="connection-label-input"
+                  value={activeConn.name || ''}
+                  placeholder="Add connection label..."
+                  aria-label="Connection label"
+                  onChange={(e) =>
+                    updateConnectionByIndex(activeConnectionIndex, { name: e.target.value })
+                  }
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === 'Escape') {
+                      (e.target as HTMLInputElement).blur();
+                    }
+                  }}
+                  className="pl-7 pr-6 py-1.5 w-44 sm:w-56 rounded-lg bg-gray-100 dark:bg-neutral-800 border border-gray-200 dark:border-neutral-700 text-gray-900 dark:text-gray-100 placeholder:text-gray-400 dark:placeholder:text-neutral-500 text-xs focus:outline-none focus:ring-2 focus:ring-teal-500"
+                />
+                {activeConn.name && (
+                  <button
+                    type="button"
+                    aria-label="Clear connection label"
+                    title="Clear label"
+                    onClick={() => updateConnectionByIndex(activeConnectionIndex, { name: '' })}
+                    className="absolute right-1.5 p-0.5 rounded text-gray-400 hover:text-gray-700 dark:hover:text-gray-200"
+                  >
+                    <X size={12} />
+                  </button>
+                )}
+              </div>
+
+              {/* Line Pattern Switcher */}
+              <div className="flex items-center gap-0.5 p-0.5 rounded-lg bg-gray-100 dark:bg-neutral-800 border border-gray-200 dark:border-neutral-700">
+                {(
+                  [
+                    ['curved', 'Curved'],
+                    ['orthogonal', 'Ortho'],
+                    ['stepped', 'Stepped'],
+                    ['straight', 'Straight'],
+                  ] as const
+                ).map(([pattern, label]) => (
+                  <button
+                    key={pattern}
+                    type="button"
+                    data-testid={`connection-pattern-${pattern}`}
+                    onClick={() => {
+                      if (forceLinePattern) setForceLinePattern(null);
+                      updateConnectionByIndex(activeConnectionIndex, {
+                        uidata: {
+                          ...activeConn.uidata,
+                          linePattern: pattern,
+                        },
+                      });
+                    }}
+                    className={`px-2 py-1 rounded-md text-[11px] font-medium transition-colors ${
+                      currentPattern === pattern
+                        ? 'bg-teal-600 text-white shadow-sm'
+                        : 'text-gray-600 dark:text-gray-300 hover:bg-gray-200/70 dark:hover:bg-neutral-700'
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+
+              {/* Connection Type Selector */}
+              <select
+                data-testid="connection-type-select"
+                aria-label="Connection type"
+                value={currentType}
+                onChange={(e) => {
+                  const nextType = e.target.value as ConnectionType;
+                  const typeDef = getConnectionTypeDefinition(nextType);
+                  const style = typeDef?.defaultStyle;
+                  updateConnectionByIndex(activeConnectionIndex, {
+                    connectionType: nextType,
+                    uidata: {
+                      ...activeConn.uidata,
+                      borderColor: style?.borderColor || activeConn.uidata?.borderColor,
+                      borderThickness: style?.borderThickness || activeConn.uidata?.borderThickness,
+                      borderStyle: style?.borderStyle || activeConn.uidata?.borderStyle,
+                      arrowType: style?.arrowType || activeConn.uidata?.arrowType,
+                    },
+                  });
+                }}
+                className="px-2 py-1.5 rounded-lg bg-gray-100 dark:bg-neutral-800 border border-gray-200 dark:border-neutral-700 text-gray-800 dark:text-gray-100 text-[11px] font-medium focus:outline-none focus:ring-2 focus:ring-teal-500 cursor-pointer max-w-[140px]"
+              >
+                {Object.entries(getConnectionTypesByCategory()).map(([category, types]) => (
+                  <optgroup key={category} label={category}>
+                    {types.map((t) => (
+                      <option key={t.type} value={t.type}>
+                        {t.label}
+                      </option>
+                    ))}
+                  </optgroup>
+                ))}
+              </select>
+
+              {/* Reverse Direction */}
+              <button
+                type="button"
+                data-testid="connection-reverse-button"
+                onClick={() => reverseConnectionDirection(activeConnectionIndex)}
+                title="Reverse connection direction"
+                aria-label="Reverse connection direction"
+                className="p-1.5 rounded-lg text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-neutral-800 hover:text-teal-600 dark:hover:text-teal-400 transition-colors"
+              >
+                <ArrowLeftRight size={14} />
+              </button>
+
+              {/* Delete Connection */}
+              <button
+                type="button"
+                data-testid="connection-delete-button"
+                onClick={() => {
+                  const idxToDelete = activeConnectionIndex;
+                  setEditingConnectionIndex(null);
+                  setConnectionEditWorldPos(null);
+                  removeConnection(idxToDelete);
+                }}
+                title="Delete connection"
+                aria-label="Delete connection"
+                className="p-1.5 rounded-lg text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-900/40 transition-colors"
+              >
+                <Trash2 size={14} />
+              </button>
+
+              {/* Close */}
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveConnectionIndex(null);
+                  setEditingConnectionIndex(null);
+                  setConnectionEditWorldPos(null);
+                }}
+                title="Close connection editor"
+                aria-label="Close connection editor"
+                className="p-1.5 rounded-lg text-gray-400 hover:text-gray-700 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-neutral-800 transition-colors"
+              >
+                <X size={14} />
+              </button>
+            </div>
+          );
+        })()}
+
+        {/* Inline On-Canvas Connection Label Editor (triggered via double-click on any edge or label) */}
+        {editingConnectionIndex !== null &&
+          connectionEditWorldPos &&
+          canvasState.connections[editingConnectionIndex] &&
+          typeof document !== 'undefined' &&
+          (() => {
+            const editingConn = canvasState.connections[editingConnectionIndex];
+            const stageRect = stageRef.current?.container().getBoundingClientRect();
+            const rawLeft = (stageRect?.left || 0) + canvasState.x + connectionEditWorldPos.x * scale;
+            const rawTop = (stageRect?.top || 0) + canvasState.y + connectionEditWorldPos.y * scale;
+            const minLeft = (stageRect?.left || 0) + 120;
+            const maxLeft = (stageRect?.right || window.innerWidth) - 120;
+            const minTop = (stageRect?.top || 0) + 32;
+            const maxTop = (stageRect?.bottom || window.innerHeight) - 32;
+            const clampedLeft = Math.min(maxLeft, Math.max(minLeft, rawLeft));
+            const clampedTop = Math.min(maxTop, Math.max(minTop, rawTop));
+
+            return (
+              <input
+                ref={connectionInlineInputRef}
+                data-testid="connection-inline-editor"
+                type="text"
+                value={editingConn.name || ''}
+                placeholder="Connection label..."
+                aria-label="Edit connection label inline"
+                onChange={(e) =>
+                  updateConnectionByIndex(editingConnectionIndex, { name: e.target.value })
+                }
+                onBlur={() => {
+                  setEditingConnectionIndex(null);
+                  setConnectionEditWorldPos(null);
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    setEditingConnectionIndex(null);
+                    setConnectionEditWorldPos(null);
+                  } else if (e.key === 'Escape') {
+                    updateConnectionByIndex(editingConnectionIndex, {
+                      name: connectionEditOriginalName,
+                    });
+                    setEditingConnectionIndex(null);
+                    setConnectionEditWorldPos(null);
+                  }
+                }}
+                style={{
+                  position: 'fixed',
+                  left: `${clampedLeft}px`,
+                  top: `${clampedTop}px`,
+                  transform: 'translate(-50%, -50%)',
+                  zIndex: 10000,
+                }}
+                className="w-56 px-2.5 py-1 rounded-lg bg-white dark:bg-neutral-900 text-gray-900 dark:text-gray-100 text-xs font-medium text-center border-2 border-teal-500 shadow-2xl outline-none"
+              />
+            );
+          })()}
 
         {/* Group name editing overlay */}
         {editingGroupId && groupNameInputPosition && typeof document !== 'undefined' && (() => {
