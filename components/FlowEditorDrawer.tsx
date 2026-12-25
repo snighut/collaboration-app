@@ -81,7 +81,7 @@ const FlowEditorDrawer: React.FC<FlowEditorDrawerProps> = ({
     <aside
       aria-label="Manual Flow Builder"
       data-testid="flow-editor-drawer"
-      className="fixed top-16 right-16 bottom-4 z-50 w-[440px] max-w-[92vw] flex flex-col rounded-2xl border border-teal-300 dark:border-teal-800 bg-white/95 dark:bg-neutral-900/95 backdrop-blur-md shadow-2xl overflow-hidden text-gray-900 dark:text-gray-100"
+      className="fixed top-16 inset-x-3 bottom-3 z-[2050] md:left-auto md:right-16 md:bottom-4 md:z-50 md:w-[440px] md:max-w-[calc(100vw-5rem)] flex flex-col rounded-2xl border border-teal-300 dark:border-teal-800 bg-white/95 dark:bg-neutral-900/95 backdrop-blur-md shadow-2xl overflow-hidden text-gray-900 dark:text-gray-100"
     >
       {/* Header */}
       <div className="px-4 py-3 border-b border-gray-200 dark:border-neutral-800 flex items-center justify-between gap-2 bg-teal-50/60 dark:bg-teal-950/30">
