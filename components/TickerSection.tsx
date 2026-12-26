@@ -50,6 +50,8 @@ interface SentimentEntry {
 
 interface TickerSectionProps {
   ticker: string;
+  rank?: number;
+  isHeldInPortfolio?: boolean;
   opportunity: TickerOpportunitySnapshot | null;
   legacySignal: StockSignalResult | null;
   series: PricePoint[];
@@ -303,6 +305,8 @@ function SparklineChart({
 
 export default function TickerSection({
   ticker,
+  rank,
+  isHeldInPortfolio,
   opportunity,
   legacySignal,
   series,
@@ -360,16 +364,35 @@ export default function TickerSection({
   const sellRatioPct = 100 - buyRatioPct;
 
   return (
-    <article className="bg-white dark:bg-slate-800 border border-gray-200 dark:border-slate-700 rounded-xl p-4 sm:p-5 flex flex-col justify-between shadow-sm">
+    <article
+      id={`ticker-card-${ticker}`}
+      className="bg-white dark:bg-slate-800 border border-gray-200 dark:border-slate-700 rounded-xl p-4 sm:p-5 flex flex-col justify-between shadow-sm scroll-mt-20"
+    >
       <div>
         {/* Header */}
         <div className="flex items-start justify-between gap-2 mb-3">
           <div>
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-1.5 flex-wrap">
+              {rank !== undefined && (
+                <span
+                  className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${
+                    rank <= 6 && !opportunity?.scoring.fallingKnifeFlag
+                      ? 'bg-emerald-600 text-white'
+                      : 'bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-200'
+                  }`}
+                >
+                  #{rank}
+                </span>
+              )}
               <h2 className="text-lg font-bold tracking-tight">{ticker}</h2>
               <span className="text-[10px] uppercase px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-700 text-slate-500 dark:text-slate-300">
                 {opportunity?.meta.marketState || marketState}
               </span>
+              {isHeldInPortfolio && (
+                <span className="text-[10px] font-bold uppercase px-1.5 py-0.5 rounded bg-indigo-100 text-indigo-700 dark:bg-indigo-900/50 dark:text-indigo-300">
+                  HELD
+                </span>
+              )}
             </div>
             <div className="flex items-center gap-2 mt-0.5">
               <span className="text-base font-semibold">
@@ -442,7 +465,7 @@ export default function TickerSection({
           </div>
         )}
 
-        {/* Composite Opportunity Score */}
+        {/* Composite Opportunity Score + Always-Visible 5-Pillar Weightage Breakdown */}
         {opportunity && (
           <div className="mb-3">
             <div className="flex items-center justify-between text-xs mb-1">
@@ -456,11 +479,66 @@ export default function TickerSection({
                 <span className="font-bold text-sm">{opportunity.scoring.opportunityScore}/100</span>
               </div>
             </div>
-            <div className="h-2 rounded-full bg-slate-200 dark:bg-slate-700 overflow-hidden">
-              <div
-                className={`h-full transition-all ${scoreBarColor(opportunity.scoring.opportunityScore, opportunity.scoring.fallingKnifeFlag)}`}
-                style={{ width: `${opportunity.scoring.opportunityScore}%` }}
-              />
+            {/* Stacked Pillar Contribution Bar (sums cleanly to Opportunity Score) */}
+            <div className="h-2.5 rounded-full bg-slate-200 dark:bg-slate-700 overflow-hidden flex mb-2">
+              {(
+                [
+                  ['High/Low', opportunity.scoring.pillars.highLowValue, 'bg-emerald-500'],
+                  ['Order Flow', opportunity.scoring.pillars.orderFlow, 'bg-teal-500'],
+                  ['CEO/Tech', opportunity.scoring.pillars.corporateEvents, 'bg-sky-500'],
+                  ['Thesis', opportunity.scoring.pillars.userThesis, 'bg-amber-500'],
+                  ['Reddit 7d', opportunity.scoring.pillars.reddit, 'bg-purple-500'],
+                ] as const
+              ).map(([label, detail, color]) => {
+                if (!detail.available || detail.score === null) return null;
+                const contrib = detail.score * detail.effectiveWeight;
+                return (
+                  <div
+                    key={label}
+                    className={`${opportunity.scoring.fallingKnifeFlag ? 'bg-red-500' : color} h-full border-r border-slate-900/20 last:border-r-0`}
+                    style={{ width: `${Math.max(0, Math.min(100, contrib))}%` }}
+                    title={`${label}: ${detail.score}/100 × ${Math.round(detail.effectiveWeight * 100)}% eff wt = +${contrib.toFixed(1)} pts`}
+                  />
+                );
+              })}
+            </div>
+            {/* Always-Visible 5-Pillar Weightage Strip */}
+            <div className="grid grid-cols-5 gap-1 text-center text-[10px]">
+              {(
+                [
+                  ['High/Low', opportunity.scoring.pillars.highLowValue, 'border-t-emerald-500'],
+                  ['Flow', opportunity.scoring.pillars.orderFlow, 'border-t-teal-500'],
+                  ['CEO/Tech', opportunity.scoring.pillars.corporateEvents, 'border-t-sky-500'],
+                  ['Reddit', opportunity.scoring.pillars.reddit, 'border-t-purple-500'],
+                  ['Thesis', opportunity.scoring.pillars.userThesis, 'border-t-amber-500'],
+                ] as const
+              ).map(([label, detail, accent]) => {
+                const pts =
+                  detail.available && detail.score !== null
+                    ? detail.score * detail.effectiveWeight
+                    : null;
+                return (
+                  <div
+                    key={label}
+                    title={`${label}: score ${detail.score ?? 'n/a'} • base wt ${Math.round(detail.baseWeight * 100)}% → effective wt ${Math.round(detail.effectiveWeight * 100)}%`}
+                    className={`rounded border border-t-2 px-1 py-1 ${accent} ${
+                      detail.available
+                        ? 'bg-slate-50 dark:bg-slate-900/80 border-slate-200 dark:border-slate-700'
+                        : 'bg-slate-50/40 dark:bg-slate-900/30 border-dashed border-slate-200 dark:border-slate-700 opacity-60'
+                    }`}
+                  >
+                    <p className="text-[9px] text-slate-500 truncate">{label}</p>
+                    <p className="font-bold text-slate-800 dark:text-slate-100 leading-tight">
+                      {pts !== null ? `+${pts.toFixed(1)}` : '—'}
+                    </p>
+                    <p className="text-[9px] text-slate-400 leading-tight">
+                      {detail.available
+                        ? `${detail.score?.toFixed(0)}·${Math.round(detail.effectiveWeight * 100)}%`
+                        : `base ${Math.round(detail.baseWeight * 100)}%`}
+                    </p>
+                  </div>
+                );
+              })}
             </div>
           </div>
         )}
@@ -604,18 +682,18 @@ export default function TickerSection({
         {opportunity && (
           <div className="mb-3 p-3 rounded-lg bg-slate-50 dark:bg-slate-900/70 border border-slate-200 dark:border-slate-700">
             <div className="flex items-center justify-between gap-2 mb-2">
-              <span className="text-xs font-semibold text-slate-700 dark:text-slate-200">
+              <span className="text-xs font-semibold text-slate-700 dark:text-slate-200 whitespace-nowrap">
                 Order Inflow / Outflow
               </span>
-              <div className="flex items-center gap-1.5">
+              <div className="flex items-center gap-1.5 shrink-0">
                 {opportunity.orderFlow.accumulationDivergence && (
-                  <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-semibold bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-300">
+                  <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-semibold bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-300 whitespace-nowrap">
                     <Sparkles size={10} />
                     Accumulation
                   </span>
                 )}
                 <span
-                  className={`px-2 py-0.5 rounded text-[10px] font-bold ${flowBadgeStyle(opportunity.orderFlow.flowLabel)}`}
+                  className={`px-2 py-0.5 rounded text-[10px] font-bold whitespace-nowrap ${flowBadgeStyle(opportunity.orderFlow.flowLabel)}`}
                 >
                   {opportunity.orderFlow.flowLabel.replace('_', ' ')}
                 </span>
@@ -673,12 +751,12 @@ export default function TickerSection({
         {/* Multi-Horizon 1H / 4H / 6H Intraday Tree Forecast */}
         {opportunity?.intradayForecast && (
           <div className="mb-3 p-2.5 rounded-lg bg-slate-50 dark:bg-slate-900/70 border border-slate-200 dark:border-slate-700">
-            <div className="flex items-center justify-between mb-1.5">
-              <span className="text-xs font-semibold text-slate-700 dark:text-slate-200">
-                Intraday Tree Forecast (1H / 4H / 6H)
+            <div className="flex items-center justify-between gap-2 mb-1.5">
+              <span className="text-xs font-semibold text-slate-700 dark:text-slate-200 whitespace-nowrap">
+                Intraday Forecast (1H/4H/6H)
               </span>
-              <span className="text-[10px] px-1.5 py-0.5 rounded bg-indigo-100 text-indigo-800 dark:bg-indigo-900/40 dark:text-indigo-300 font-semibold">
-                6H Best • PF {opportunity.intradayForecast.horizons.h6.walkForwardProof.top5ProfitFactor} ({opportunity.intradayForecast.horizons.h6.walkForwardProof.profitableFolds} folds)
+              <span className="text-[10px] px-1.5 py-0.5 rounded bg-indigo-100 text-indigo-800 dark:bg-indigo-900/40 dark:text-indigo-300 font-semibold whitespace-nowrap">
+                6H Best • PF {opportunity.intradayForecast.horizons.h6.walkForwardProof.top5ProfitFactor}
               </span>
             </div>
             <div className="grid grid-cols-3 gap-1.5 text-center text-[11px]">
