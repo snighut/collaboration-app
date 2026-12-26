@@ -229,3 +229,74 @@ export interface OpportunitiesResponse {
   ranked: TickerOpportunitySnapshot[];
   failed: Array<{ symbol: string; reason: string }>;
 }
+
+export interface RecessionHorizonForecast {
+  horizonMonths: 12 | 18 | 24;
+  nberRecessionProbPct: number;
+  historicalBaseRecPct: number;
+  sp500Bear15ProbPct: number;
+  historicalBaseBearPct: number;
+  walkForwardRecAuc: number;
+  riskLevel: 'NORMAL' | 'ELEVATED' | 'HIGH_ALERT';
+}
+
+export interface MacroRegimeResponse {
+  timestamp: number;
+  spy: {
+    price: number | null;
+    aboveSma200: boolean;
+    priceVsSma200Pct: number | null;
+    momentum20dPct: number | null;
+  };
+  gld: {
+    price: number | null;
+    aboveSma200: boolean;
+    priceVsSma200Pct: number | null;
+    momentum20dPct: number | null;
+  };
+  slv: {
+    price: number | null;
+    momentum20dPct: number | null;
+  };
+  crossAsset: {
+    gldSlvRatio: number | null;
+    slvVsGld20dPct: number | null;
+    gldVsSpy20dPct: number | null;
+    metalsRegime: string;
+    rationale: string;
+  };
+  recommendedBearSleeve: {
+    equityPct: number;
+    gldPct: number;
+    cashPct: number;
+  };
+  fredMacro: {
+    available: boolean;
+    source: 'FRED_LIVE' | 'UNAVAILABLE';
+    asOf: string | null;
+    inputs: {
+      yc10y2y: number | null;
+      yc10y2yMin12m: number | null;
+      yc10y3m: number | null;
+      baa10y: number | null;
+      fedFunds: number | null;
+      claimsYoYPct: number | null;
+      sahm: number | null;
+      indproYoYPct: number | null;
+    };
+    rules: {
+      r12CurveInvAndTrendBreak: boolean;
+      r3YieldCurveUninverting: boolean;
+      r6ClaimsSurge: boolean;
+      r11CurveAndRealEconomyStress: boolean;
+      r8CreditSpreadStress: boolean;
+    };
+    bearPutGateActive: boolean;
+    bearPutGateReason: string;
+    recessionForecast: {
+      m12: RecessionHorizonForecast;
+      m18: RecessionHorizonForecast;
+      m24: RecessionHorizonForecast;
+    } | null;
+  } | null;
+}
