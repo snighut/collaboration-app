@@ -2,46 +2,49 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { ArrowLeft, Play, Pause, Activity } from 'lucide-react';
-import { PricePoint, classifyStock, StockSignalResult } from '@/lib/stockAnalysis';
 import {
+  ArrowLeft,
+  ArrowDown,
+  ArrowUp,
+  Database,
+  Newspaper,
+  Pause,
+  Play,
+  Plus,
+  RefreshCw,
+  Search,
+  SlidersHorizontal,
+  X,
+} from 'lucide-react';
+import { PricePoint } from '@/lib/stockAnalysis';
+import {
+  MacroRegimeResponse,
   OpportunitiesResponse,
   OpportunitySortBy,
   TickerOpportunitySnapshot,
 } from '@/lib/quantTypes';
-import QuantDashboard from '@/components/QuantDashboard';
-import DecisionWeightsPanel from '@/components/DecisionWeightsPanel';
-import TickerSection from '@/components/TickerSection';
+import StockFocusPanel, {
+  humanSignalLabel,
+  signalDotClass,
+} from '@/components/StockFocusPanel';
 import ThesisModal from '@/components/ThesisModal';
 import CorporateEventModal from '@/components/CorporateEventModal';
 import PaperTradingPanel from '@/components/PaperTradingPanel';
 import Footer from '@/components/Footer';
 
 const MAX_POINTS = 240;
-const OPPORTUNITIES_POLL_INTERVAL_MS = 60000;
-const SENTIMENT_POLL_INTERVAL_MS = 180000;
+const OPPORTUNITIES_POLL_INTERVAL_MS = 60_000;
 const DEFAULT_TICKERS = ['MSFT', 'AAPL', 'TGT', 'CLX', 'ADBE', 'BRK-B'];
 
-interface SentimentEntry {
-  timestamp: number;
-  confidence: number;
-  reputation: 'HIGH' | 'MEDIUM' | 'LOW' | string;
-  sentimentText: string;
-  futurePredictions: {
-    days: any[];
-    months: any[];
-    years: any[];
-  };
-}
+type ListFilter = 'all' | 'top6' | 'held' | 'weak';
 
 function mergeSeries(existing: PricePoint[], incoming: PricePoint[]): PricePoint[] {
   if (incoming.length === 0) return existing;
-  const mergedByTimestamp = new Map<number, number>();
-  for (const point of existing) mergedByTimestamp.set(point.timestamp, point.price);
-  for (const point of incoming) mergedByTimestamp.set(point.timestamp, point.price);
-
-  return [...mergedByTimestamp.entries()]
-    .sort((left, right) => left[0] - right[0])
+  const merged = new Map<number, number>();
+  for (const pt of existing) merged.set(pt.timestamp, pt.price);
+  for (const pt of incoming) merged.set(pt.timestamp, pt.price);
+  return [...merged.entries()]
+    .sort((a, b) => a[0] - b[0])
     .slice(-MAX_POINTS)
     .map(([timestamp, price]) => ({ timestamp, price }));
 }
@@ -52,68 +55,83 @@ export default function StockAnalysisPage() {
   const [tickers, setTickers] = useState<string[]>(DEFAULT_TICKERS);
   const [watchlistPersisted, setWatchlistPersisted] = useState(false);
   const [isStreaming, setIsStreaming] = useState(true);
-  const [dataMode, setDataMode] = useState<'live' | 'simulated'>('live');
-  const [feedStatus, setFeedStatus] = useState('Connecting to live market feed...');
-  const [marketStatusLabel, setMarketStatusLabel] = useState('Market status unknown');
-  const [marketStateByTicker, setMarketStateByTicker] = useState<Record<string, string>>({});
-  const [sentimentByTicker, setSentimentByTicker] = useState<Record<string, SentimentEntry[]>>({});
+  const [marketStatusLabel, setMarketStatusLabel] = useState('Market status');
   const [lastUpdateAt, setLastUpdateAt] = useState<number | null>(null);
   const [sortBy, setSortBy] = useState<OpportunitySortBy>('score');
   const [sortOrder, setSortOrder] = useState<'asc' | 'desc'>('desc');
   const [priceSeriesByTicker, setPriceSeriesByTicker] = useState<Record<string, PricePoint[]>>({});
 
-  // Quant v2 state
+  // Core data state
   const [opportunities, setOpportunities] = useState<TickerOpportunitySnapshot[]>([]);
+  const [macroRegime, setMacroRegime] = useState<MacroRegimeResponse | null>(null);
   const [failedSymbols, setFailedSymbols] = useState<Array<{ symbol: string; reason: string }>>([]);
-  const [benchmark, setBenchmark] = useState<{ symbol: string; momentum20dPct: number | null } | null>(null);
-  const [quantStatus, setQuantStatus] = useState('Loading Quant v2 engine...');
-  const [quantConnected, setQuantConnected] = useState(false);
+  const [selectedSymbol, setSelectedSymbol] = useState<string | null>(null);
+  const userSelectedRef = useRef(false);
+  const [listFilter, setListFilter] = useState<ListFilter>('all');
+  const [searchQuery, setSearchQuery] = useState('');
+
+  // Quiet Tools drawer & modals
+  const [showTools, setShowTools] = useState(false);
+  const [tickerInput, setTickerInput] = useState('');
   const [isCapturing, setIsCapturing] = useState(false);
   const [isSyncingSignals, setIsSyncingSignals] = useState(false);
-  const [captureStatus, setCaptureStatus] = useState<string | null>(null);
+  const [statusNotice, setStatusNotice] = useState<string | null>(null);
   const [thesisModalSymbol, setThesisModalSymbol] = useState<string | null>(null);
   const [corpModalSymbol, setCorpModalSymbol] = useState<string | null>(null);
+
+  // Tabs & active bot hydration
   const [activeTab, setActiveTab] = useState<'scanner' | 'paper'>('scanner');
   const [activePortfolioId, setActivePortfolioId] = useState<string | null>(null);
-  const [activePortfolioMeta, setActivePortfolioMeta] = useState<{ name: string; policyId: string } | null>(null);
+  const [botCount, setBotCount] = useState<number>(0);
   const [heldSymbols, setHeldSymbols] = useState<Set<string>>(new Set());
   const [paperRefreshTick, setPaperRefreshTick] = useState(0);
 
-  const pageLoadTimestampRef = useRef(Date.now());
   const hydratedLiveTickersRef = useRef<Set<string>>(new Set());
 
-  // Hydrate persistent watchlist from Postgres if available
+  // 1. Load persistent watchlist
   useEffect(() => {
     let active = true;
-    const loadWatchlist = async () => {
-      try {
-        const response = await fetch('/api/stock/watchlist', { cache: 'no-store' });
-        if (!response.ok) {
-          if (active) setWatchlistPersisted(false);
-          return;
-        }
-        const payload = await response.json();
-        const items: Array<{ symbol: string }> = Array.isArray(payload?.items) ? payload.items : [];
-        if (active) {
-          setWatchlistPersisted(true);
-          if (items.length > 0) {
-            setTickers(items.map((item) => item.symbol));
-          }
-        }
-      } catch {
+    fetch('/api/stock/watchlist', { cache: 'no-store' })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((payload) => {
+        if (!active || !payload) return;
+        setWatchlistPersisted(true);
+        const items: Array<{ symbol: string }> = Array.isArray(payload.items) ? payload.items : [];
+        if (items.length > 0) setTickers(items.map((i) => i.symbol));
+      })
+      .catch(() => {
         if (active) setWatchlistPersisted(false);
-      }
-    };
-    loadWatchlist();
+      });
     return () => {
       active = false;
     };
   }, []);
 
-  // Auto-hydrate active synthetic portfolio & its open holdings so Buy $5k & HELD badges work immediately on load
+  // 2. Load live Macro & FRED 12m/18m/24m Recession Regime
   useEffect(() => {
     let active = true;
-    const loadActivePortfolio = async () => {
+    const loadMacro = () => {
+      fetch('/api/stock/macro-regime', { cache: 'no-store' })
+        .then((res) => (res.ok ? res.json() : null))
+        .then((payload: MacroRegimeResponse | null) => {
+          if (active && payload && payload.spy) setMacroRegime(payload);
+        })
+        .catch(() => {
+          // Non-blocking
+        });
+    };
+    loadMacro();
+    const id = setInterval(loadMacro, 5 * 60_000);
+    return () => {
+      active = false;
+      clearInterval(id);
+    };
+  }, []);
+
+  // 3. Hydrate active bots & held tickers
+  useEffect(() => {
+    let active = true;
+    const loadPortfolios = async () => {
       try {
         const res = await fetch('/api/stock/paper', { cache: 'no-store' });
         if (!res.ok) return;
@@ -121,14 +139,15 @@ export default function StockAnalysisPage() {
         const items: Array<{ id: string; name: string; policyId: string }> = Array.isArray(data?.items)
           ? data.items
           : [];
-        if (!active || items.length === 0) return;
+        if (!active) return;
+        setBotCount(items.length);
+        if (items.length === 0) return;
 
         const chosen =
           items.find((p) => p.id === activePortfolioId) ??
-          items.find((p) => p.policyId === 'rotation-top6-20d-spy200') ??
+          items.find((p) => p.policyId === 'leader-pullback-top6-20d-spy200') ??
           items[0];
         if (!activePortfolioId) setActivePortfolioId(chosen.id);
-        setActivePortfolioMeta({ name: chosen.name, policyId: chosen.policyId });
 
         const detailRes = await fetch(
           `/api/stock/paper?portfolioId=${encodeURIComponent(chosen.id)}`,
@@ -144,20 +163,19 @@ export default function StockAnalysisPage() {
         // Non-blocking
       }
     };
-    loadActivePortfolio();
+    loadPortfolios();
     return () => {
       active = false;
     };
   }, [activePortfolioId, paperRefreshTick]);
 
-  // Fetch Quant v2 Opportunities (High/Low + Order Flow + User Thesis)
+  // 4. Fetch ranked opportunities
   const fetchOpportunities = useCallback(async () => {
     if (tickers.length === 0) {
       setOpportunities([]);
       setFailedSymbols([]);
       return;
     }
-
     try {
       const qs = new URLSearchParams({
         symbols: tickers.join(','),
@@ -165,195 +183,71 @@ export default function StockAnalysisPage() {
         sortOrder,
         includeIntraday: 'true',
       });
-      const response = await fetch(`/api/stock/opportunities?${qs.toString()}`, {
-        cache: 'no-store',
-      });
-
-      if (!response.ok) {
-        throw new Error(`HTTP ${response.status}`);
-      }
-
-      const payload = (await response.json()) as OpportunitiesResponse;
+      const res = await fetch(`/api/stock/opportunities?${qs.toString()}`, { cache: 'no-store' });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const payload = (await res.json()) as OpportunitiesResponse;
       const rankedItems = Array.isArray(payload.ranked) ? payload.ranked : [];
       setOpportunities(rankedItems);
       setFailedSymbols(Array.isArray(payload.failed) ? payload.failed : []);
-      setBenchmark(payload.benchmark ?? null);
-      setQuantConnected(true);
-      setQuantStatus(`Quant v2 active (${payload.provider}, ${payload.count} ranked)`);
       setLastUpdateAt(payload.timestamp || Date.now());
 
-      // Derive clean Market Open/Closed status from quant-service's accurate trading-period detector
-      const quantStates = rankedItems
-        .map((item) => (item.meta?.marketState ?? 'UNKNOWN').toUpperCase())
+      const states = rankedItems
+        .map((i) => (i.meta?.marketState ?? 'UNKNOWN').toUpperCase())
         .filter((s) => s !== 'UNKNOWN');
-      if (quantStates.some((s) => s === 'REGULAR')) setMarketStatusLabel('Market Open');
-      else if (quantStates.some((s) => ['PRE', 'POST', 'PREPRE', 'POSTPOST'].includes(s))) {
+      if (states.some((s) => s === 'REGULAR')) setMarketStatusLabel('Market Open');
+      else if (states.some((s) => ['PRE', 'POST', 'PREPRE', 'POSTPOST'].includes(s))) {
         setMarketStatusLabel('Extended Hours');
-      } else if (quantStates.length > 0 && quantStates.every((s) => s === 'CLOSED')) {
+      } else if (states.length > 0 && states.every((s) => s === 'CLOSED')) {
         setMarketStatusLabel('Market Closed');
       }
     } catch {
-      setQuantConnected(false);
-      setQuantStatus('Quant v2 service unavailable');
+      // Keep previous list on transient blip
     }
   }, [tickers, sortBy, sortOrder]);
 
   useEffect(() => {
     fetchOpportunities();
     if (!isStreaming) return;
-    const intervalId = setInterval(fetchOpportunities, OPPORTUNITIES_POLL_INTERVAL_MS);
-    return () => clearInterval(intervalId);
+    const id = setInterval(fetchOpportunities, OPPORTUNITIES_POLL_INTERVAL_MS);
+    return () => clearInterval(id);
   }, [fetchOpportunities, isStreaming]);
 
-  // Clean up per-ticker maps when watchlist changes
+  // 5. Intraday 1D series for active selected ticker only (saves bandwidth & keeps UI snappy)
   useEffect(() => {
-    setPriceSeriesByTicker((previous) => {
-      const nextState = { ...previous };
-      for (const ticker of tickers) {
-        if (!nextState[ticker]) nextState[ticker] = [];
-      }
-      for (const existingTicker of Object.keys(nextState)) {
-        if (!tickers.includes(existingTicker)) {
-          delete nextState[existingTicker];
-          hydratedLiveTickersRef.current.delete(existingTicker);
-        }
-      }
-      return nextState;
-    });
-  }, [tickers]);
-
-  // Legacy sentiments feed (for collapsible history detail)
-  useEffect(() => {
-    if (!isStreaming || tickers.length === 0) return;
-
-    const fetchSentiments = async () => {
+    if (!isStreaming || !selectedSymbol) return;
+    const sym = selectedSymbol;
+    const fetchOneIntraday = async () => {
+      const mode = hydratedLiveTickersRef.current.has(sym) ? 'latest' : 'historical';
       try {
-        const response = await fetch(
-          `/api/stock/sentiments?symbols=${encodeURIComponent(tickers.join(','))}`,
+        const res = await fetch(
+          `/api/stock/prices?symbols=${encodeURIComponent(sym)}&mode=${mode}`,
           { cache: 'no-store' },
         );
-        if (!response.ok) return;
-        const payload = await response.json();
-        const data = (payload?.data ?? {}) as Record<string, SentimentEntry[]>;
-        setSentimentByTicker((previous) => {
-          const nextState = { ...previous };
-          for (const ticker of tickers) {
-            nextState[ticker] = Array.isArray(data[ticker]) ? data[ticker] : [];
-          }
-          return nextState;
+        if (!res.ok) return;
+        const payload = await res.json();
+        const incoming: PricePoint[] = payload?.data?.[sym] ?? [];
+        if (incoming.length === 0) return;
+        setPriceSeriesByTicker((prev) => {
+          const curr = prev[sym] ?? [];
+          const nextPts =
+            !hydratedLiveTickersRef.current.has(sym) || curr.length === 0
+              ? incoming.slice(-MAX_POINTS)
+              : mergeSeries(curr, incoming);
+          hydratedLiveTickersRef.current.add(sym);
+          return { ...prev, [sym]: nextPts };
         });
       } catch {
-        // Non-blocking secondary feed
+        // Non-blocking
       }
     };
-
-    fetchSentiments();
-    const intervalId = setInterval(fetchSentiments, SENTIMENT_POLL_INTERVAL_MS);
-    return () => clearInterval(intervalId);
-  }, [isStreaming, tickers]);
-
-  // Live intraday sparkline polling
-  useEffect(() => {
-    if (!isStreaming || tickers.length === 0) return;
-
-    const fetchLivePrices = async () => {
-      const needHistorical = tickers.filter((t) => !hydratedLiveTickersRef.current.has(t));
-      const needLatest = tickers.filter((t) => hydratedLiveTickersRef.current.has(t));
-
-      try {
-        let incomingData: Record<string, PricePoint[]> = {};
-        let metadata: Record<string, { marketState?: string; latestTimestamp?: number | null }> = {};
-
-        if (needHistorical.length > 0) {
-          const res = await fetch(
-            `/api/stock/prices?symbols=${encodeURIComponent(needHistorical.join(','))}&mode=historical`,
-            { cache: 'no-store' },
-          );
-          if (res.ok) {
-            const payload = await res.json();
-            incomingData = { ...incomingData, ...(payload?.data ?? {}) };
-            metadata = { ...metadata, ...(payload?.metadata ?? {}) };
-          }
-        }
-
-        if (needLatest.length > 0) {
-          const res = await fetch(
-            `/api/stock/prices?symbols=${encodeURIComponent(needLatest.join(','))}&mode=latest`,
-            { cache: 'no-store' },
-          );
-          if (res.ok) {
-            const payload = await res.json();
-            incomingData = { ...incomingData, ...(payload?.data ?? {}) };
-            metadata = { ...metadata, ...(payload?.metadata ?? {}) };
-          }
-        }
-
-        if (Object.keys(incomingData).length === 0) {
-          throw new Error('No intraday price data');
-        }
-
-        setMarketStateByTicker((previous) => {
-          const nextState = { ...previous };
-          for (const ticker of tickers) {
-            nextState[ticker] = (metadata[ticker]?.marketState ?? previous[ticker] ?? 'UNKNOWN').toUpperCase();
-          }
-          return nextState;
-        });
-
-        const states = Object.values(metadata).map((m) => (m.marketState ?? 'UNKNOWN').toUpperCase());
-        if (states.some((s) => s === 'REGULAR')) setMarketStatusLabel('Market Open');
-        else if (states.some((s) => ['PRE', 'POST', 'PREPRE', 'POSTPOST'].includes(s))) {
-          setMarketStatusLabel('Extended Hours');
-        } else if (states.length > 0 && states.every((s) => s === 'CLOSED')) {
-          setMarketStatusLabel('Market Closed');
-        }
-
-        setPriceSeriesByTicker((previous) => {
-          const nextState = { ...previous };
-          for (const ticker of tickers) {
-            const current = previous[ticker] ?? [];
-            const incoming = incomingData[ticker] ?? [];
-            if (incoming.length > 0) {
-              if (!hydratedLiveTickersRef.current.has(ticker) || current.length === 0) {
-                nextState[ticker] = incoming.slice(-MAX_POINTS);
-                hydratedLiveTickersRef.current.add(ticker);
-              } else {
-                nextState[ticker] = mergeSeries(current, incoming);
-              }
-            }
-          }
-          return nextState;
-        });
-
-        setDataMode('live');
-        setFeedStatus('Intraday feed active (Yahoo 1m)');
-      } catch {
-        setDataMode('simulated');
-        setFeedStatus('Intraday chart feed paused (using daily Quant v2 snapshots)');
-      }
-    };
-
-    fetchLivePrices();
-    const intervalId = setInterval(fetchLivePrices, 30000);
-    return () => clearInterval(intervalId);
-  }, [isStreaming, tickers]);
-
-  const legacySignalMap = useMemo(() => {
-    const map: Record<string, StockSignalResult> = {};
-    for (const ticker of tickers) {
-      const series = priceSeriesByTicker[ticker] ?? [];
-      if (series.length > 0) {
-        map[ticker] = classifyStock(ticker, series);
-      }
-    }
-    return map;
-  }, [tickers, priceSeriesByTicker]);
+    fetchOneIntraday();
+    const id = setInterval(fetchOneIntraday, 30_000);
+    return () => clearInterval(id);
+  }, [isStreaming, selectedSymbol]);
 
   const opportunityBySymbol = useMemo(() => {
     const map: Record<string, TickerOpportunitySnapshot> = {};
-    for (const item of opportunities) {
-      map[item.symbol] = item;
-    }
+    for (const item of opportunities) map[item.symbol] = item;
     return map;
   }, [opportunities]);
 
@@ -363,39 +257,83 @@ export default function StockAnalysisPage() {
     return [...rankedSymbols, ...remaining];
   }, [opportunities, tickers]);
 
-  const handleAddTicker = async (ticker: string) => {
-    setTickers((previous) => (previous.includes(ticker) ? previous : [ticker, ...previous]));
+  const rankBySymbol = useMemo(() => {
+    const map: Record<string, number> = {};
+    orderedSymbols.forEach((sym, i) => {
+      map[sym] = i + 1;
+    });
+    return map;
+  }, [orderedSymbols]);
+
+  // Keep a valid default selected ticker (auto-follow #1 until user manually clicks a row)
+  useEffect(() => {
+    if (orderedSymbols.length === 0) {
+      setSelectedSymbol(null);
+      return;
+    }
+    if (!userSelectedRef.current || !selectedSymbol || !orderedSymbols.includes(selectedSymbol)) {
+      setSelectedSymbol(orderedSymbols[0]);
+    }
+  }, [orderedSymbols, selectedSymbol]);
+
+  const filteredSymbols = useMemo(() => {
+    const q = searchQuery.trim().toUpperCase();
+    return orderedSymbols.filter((sym) => {
+      if (q && !sym.includes(q)) return false;
+      const opp = opportunityBySymbol[sym];
+      const rank = rankBySymbol[sym] ?? 999;
+      if (listFilter === 'top6') return rank <= 6 && !opp?.scoring.fallingKnifeFlag;
+      if (listFilter === 'held') return heldSymbols.has(sym);
+      if (listFilter === 'weak') {
+        return Boolean(
+          opp?.scoring.fallingKnifeFlag || opp?.scoring.actionLabel === 'AVOID',
+        );
+      }
+      return true;
+    });
+  }, [orderedSymbols, searchQuery, listFilter, opportunityBySymbol, rankBySymbol, heldSymbols]);
+
+  const handleAddTicker = async () => {
+    const normalized = tickerInput.trim().toUpperCase();
+    if (!normalized || !/^[A-Z0-9.\-^]{1,12}$/.test(normalized)) return;
+    setTickerInput('');
+    if (tickers.includes(normalized)) {
+      setSelectedSymbol(normalized);
+      return;
+    }
+    setTickers((prev) => [normalized, ...prev]);
+    setSelectedSymbol(normalized);
     if (watchlistPersisted) {
       try {
         await fetch('/api/stock/watchlist', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ symbol: ticker }),
+          body: JSON.stringify({ symbol: normalized }),
         });
       } catch {
-        // Keep optimistic UI state
+        // Optimistic update kept
       }
     }
   };
 
-  const handleRemoveTicker = async (tickerToDelete: string) => {
-    setTickers((previous) => previous.filter((ticker) => ticker !== tickerToDelete));
+  const handleRemoveTicker = async (symbolToRemove: string) => {
+    setTickers((prev) => prev.filter((t) => t !== symbolToRemove));
     if (watchlistPersisted) {
       try {
-        await fetch(`/api/stock/watchlist?symbol=${encodeURIComponent(tickerToDelete)}`, {
+        await fetch(`/api/stock/watchlist?symbol=${encodeURIComponent(symbolToRemove)}`, {
           method: 'DELETE',
         });
       } catch {
-        // Keep optimistic UI state
+        // Optimistic update kept
       }
     }
   };
 
   const handleSyncSignals = async () => {
     setIsSyncingSignals(true);
-    setCaptureStatus(null);
+    setStatusNotice(null);
     try {
-      const response = await fetch('/api/stock/signals/sync', {
+      const res = await fetch('/api/stock/signals/sync', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -405,65 +343,25 @@ export default function StockAnalysisPage() {
           includeSec: true,
         }),
       });
-      const payload = await response.json().catch(() => ({}));
-      if (!response.ok) {
-        throw new Error(payload?.message || payload?.error || 'Signal sync failed');
-      }
+      const payload = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(payload?.message || payload?.error || 'Sync failed');
       const inserted = Array.isArray(payload.results)
-        ? payload.results.reduce((sum: number, r: any) => sum + Number(r.inserted || 0), 0)
+        ? payload.results.reduce((s: number, r: { inserted?: number }) => s + Number(r.inserted || 0), 0)
         : 0;
-      setCaptureStatus(
-        `Synced Reddit, News RSS & SEC EDGAR for ${payload.syncedCount} tickers (${inserted} new scored documents saved).`,
-      );
+      setStatusNotice(`Synced ${payload.syncedCount} tickers (${inserted} new docs).`);
       await fetchOpportunities();
     } catch (err) {
-      setCaptureStatus(err instanceof Error ? err.message : 'Unable to sync qualitative signals');
+      setStatusNotice(err instanceof Error ? err.message : 'Unable to sync signals');
     } finally {
       setIsSyncingSignals(false);
     }
   };
 
-  const handleQuickPaperBuy = async (symbol: string) => {
-    if (!activePortfolioId) {
-      setCaptureStatus('Create or select a synthetic portfolio in the Paper Portfolio tab first.');
-      setActiveTab('paper');
-      return;
-    }
-    try {
-      const response = await fetch('/api/stock/paper', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          action: 'placeOrder',
-          portfolioId: activePortfolioId,
-          payload: {
-            symbol,
-            side: 'BUY',
-            notionalUsd: 5000,
-            instrumentType: 'EQUITY',
-            rationale: `Quick $5k paper BUY from scanner (${symbol})`,
-          },
-        }),
-      });
-      const payload = await response.json().catch(() => ({}));
-      if (!response.ok) {
-        const reasons = Array.isArray(payload?.reasons) ? payload.reasons.join(' ') : '';
-        throw new Error(reasons || payload?.message || payload?.error || 'Paper order blocked');
-      }
-      setCaptureStatus(
-        `Paper BUY filled: ${payload.order?.quantity} ${symbol} @ $${payload.order?.fillPrice} (cash left $${payload.cashBalance}).`,
-      );
-      setPaperRefreshTick((t) => t + 1);
-    } catch (err) {
-      setCaptureStatus(err instanceof Error ? err.message : 'Unable to execute paper BUY');
-    }
-  };
-
   const handleCaptureSnapshots = async () => {
     setIsCapturing(true);
-    setCaptureStatus(null);
+    setStatusNotice(null);
     try {
-      const response = await fetch('/api/stock/capture', {
+      const res = await fetch('/api/stock/capture', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -472,108 +370,260 @@ export default function StockAnalysisPage() {
           includeOptionsFlow: false,
         }),
       });
-      const payload = await response.json().catch(() => ({}));
-      if (!response.ok) {
-        throw new Error(payload?.message || payload?.error || 'Snapshot capture failed');
-      }
-      setCaptureStatus(
-        `Captured ${payload.capturedCount} point-in-time snapshots${payload.persistedToDb ? ' to PostgreSQL' : ' (stateless)'}.`,
-      );
+      const payload = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(payload?.message || payload?.error || 'Capture failed');
+      setStatusNotice(`Captured ${payload.capturedCount} snapshots.`);
       await fetchOpportunities();
     } catch (err) {
-      setCaptureStatus(err instanceof Error ? err.message : 'Unable to capture snapshots');
+      setStatusNotice(err instanceof Error ? err.message : 'Unable to capture snapshots');
     } finally {
       setIsCapturing(false);
     }
   };
 
   const lastUpdateLabel = lastUpdateAt
-    ? new Date(lastUpdateAt).toLocaleTimeString([], {
-        hour: '2-digit',
-        minute: '2-digit',
-        second: '2-digit',
-      })
-    : 'N/A';
+    ? new Date(lastUpdateAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+    : null;
 
   const activeModalOpportunity = thesisModalSymbol
     ? opportunityBySymbol[thesisModalSymbol] ?? null
     : null;
 
+  const fred = macroRegime?.fredMacro ?? null;
+  const forecast = fred?.recessionForecast ?? null;
+
   return (
-    <div className="min-h-screen bg-slate-50 dark:bg-slate-900 text-slate-900 dark:text-slate-100">
-      <header className="h-16 border-b border-gray-200 dark:border-slate-700 bg-white/80 dark:bg-slate-800/80 backdrop-blur-md px-4 sm:px-8 flex items-center justify-between sticky top-0 z-30">
-        <div className="flex items-center gap-3">
+    <div className="min-h-screen bg-zinc-50 dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100">
+      {/* Calm Single-Row Header */}
+      <header className="h-14 border-b border-zinc-200 dark:border-zinc-800 bg-white/90 dark:bg-zinc-950/90 backdrop-blur-md px-4 sm:px-6 flex items-center justify-between sticky top-0 z-30">
+        <div className="flex items-center gap-4">
           <button
             onClick={() => router.push('/')}
-            className="inline-flex items-center gap-2 text-gray-600 dark:text-gray-300 hover:text-blue-600 dark:hover:text-blue-400"
+            className="inline-flex items-center gap-1.5 text-xs font-medium text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100 transition"
           >
-            <ArrowLeft size={18} />
-            <span className="font-medium">Home</span>
+            <ArrowLeft size={15} />
+            <span className="hidden sm:inline">Home</span>
           </button>
-          <div className="hidden sm:flex items-center gap-2 text-blue-600 dark:text-blue-400">
-            <Activity size={18} />
-            <span className="font-semibold">Stock Quant Analysis v2</span>
-          </div>
+
+          <span className="text-sm font-semibold tracking-tight text-zinc-900 dark:text-zinc-50">
+            Markets
+          </span>
+
+          <nav className="inline-flex items-center bg-zinc-100 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-lg p-0.5">
+            <button
+              onClick={() => setActiveTab('scanner')}
+              className={`px-3 py-1 rounded-md text-xs font-medium transition ${
+                activeTab === 'scanner'
+                  ? 'bg-white dark:bg-zinc-800 text-zinc-900 dark:text-zinc-50 shadow-xs'
+                  : 'text-zinc-500 dark:text-zinc-400 hover:text-zinc-800 dark:hover:text-zinc-200'
+              }`}
+            >
+              Scanner
+            </button>
+            <button
+              onClick={() => setActiveTab('paper')}
+              className={`px-3 py-1 rounded-md text-xs font-medium transition ${
+                activeTab === 'paper'
+                  ? 'bg-white dark:bg-zinc-800 text-zinc-900 dark:text-zinc-50 shadow-xs'
+                  : 'text-zinc-500 dark:text-zinc-400 hover:text-zinc-800 dark:hover:text-zinc-200'
+              }`}
+            >
+              Bots{botCount > 0 ? ` (${botCount})` : ''}
+            </button>
+          </nav>
         </div>
 
-        <button
-          onClick={() => setIsStreaming((previous) => !previous)}
-          className="inline-flex items-center gap-2 px-3 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-sm font-medium"
-        >
-          {isStreaming ? <Pause size={16} /> : <Play size={16} />}
-          {isStreaming ? 'Pause Live Updates' : 'Resume Live Updates'}
-        </button>
+        <div className="flex items-center gap-3">
+          <span className="hidden md:inline text-xs text-zinc-500 dark:text-zinc-400 tabular-nums">
+            {marketStatusLabel}
+            {lastUpdateLabel ? ` · ${lastUpdateLabel}` : ''}
+          </span>
+
+          <button
+            onClick={() => setShowTools((v) => !v)}
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs font-medium transition ${
+              showTools
+                ? 'border-zinc-900 bg-zinc-900 text-white dark:border-zinc-100 dark:bg-zinc-100 dark:text-zinc-900'
+                : 'border-zinc-200 dark:border-zinc-800 text-zinc-600 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-900'
+            }`}
+          >
+            <SlidersHorizontal size={13} />
+            Tools
+          </button>
+        </div>
       </header>
 
-      <main className="max-w-7xl mx-auto px-4 sm:px-8 py-6 space-y-6">
-        <div className="inline-flex rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 p-1 shadow-sm">
-          <button
-            onClick={() => setActiveTab('scanner')}
-            className={`px-4 py-1.5 rounded-lg text-xs font-semibold transition ${
-              activeTab === 'scanner'
-                ? 'bg-blue-600 text-white'
-                : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
-            }`}
-          >
-            Scanner & 5-Pillar Signals
-          </button>
-          <button
-            onClick={() => setActiveTab('paper')}
-            className={`px-4 py-1.5 rounded-lg text-xs font-semibold transition ${
-              activeTab === 'paper'
-                ? 'bg-emerald-600 text-white'
-                : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
-            }`}
-          >
-            Paper Portfolio & RL Ledger
-          </button>
+      {/* Compact 1-Line Live Macro & Recession Strip */}
+      {macroRegime && (
+        <div className="border-b border-zinc-200/80 dark:border-zinc-800/80 bg-white dark:bg-zinc-900/40 px-4 sm:px-6 py-2">
+          <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-x-6 gap-y-1 text-xs tabular-nums">
+            <div className="flex flex-wrap items-center gap-x-5 gap-y-1">
+              <span className="text-zinc-600 dark:text-zinc-300">
+                <span className="font-medium text-zinc-900 dark:text-zinc-100">SPY</span>{' '}
+                {macroRegime.spy.price !== null ? `$${macroRegime.spy.price.toFixed(2)}` : '—'}{' '}
+                <span
+                  className={
+                    macroRegime.spy.aboveSma200
+                      ? 'text-emerald-600 dark:text-emerald-400'
+                      : 'text-rose-600 dark:text-rose-400'
+                  }
+                >
+                  ({macroRegime.spy.priceVsSma200Pct !== null
+                    ? `${macroRegime.spy.priceVsSma200Pct >= 0 ? '+' : ''}${macroRegime.spy.priceVsSma200Pct.toFixed(2)}%`
+                    : '—'}{' '}
+                  vs 200D)
+                </span>
+              </span>
+
+              {forecast && (
+                <span className="text-zinc-500 dark:text-zinc-400">
+                  Recession risk:{' '}
+                  <span className="text-zinc-800 dark:text-zinc-200 font-medium">
+                    12m {forecast.m12.nberRecessionProbPct.toFixed(0)}%
+                  </span>
+                  {' · '}
+                  <span
+                    className={
+                      forecast.m18.riskLevel !== 'NORMAL'
+                        ? 'text-amber-600 dark:text-amber-400 font-medium'
+                        : 'text-zinc-800 dark:text-zinc-200 font-medium'
+                    }
+                  >
+                    18m {forecast.m18.nberRecessionProbPct.toFixed(0)}%
+                  </span>
+                  {' · '}
+                  <span
+                    className={
+                      forecast.m24.riskLevel !== 'NORMAL'
+                        ? 'text-amber-600 dark:text-amber-400 font-medium'
+                        : 'text-zinc-800 dark:text-zinc-200 font-medium'
+                    }
+                  >
+                    24m {forecast.m24.nberRecessionProbPct.toFixed(0)}%
+                  </span>
+                </span>
+              )}
+            </div>
+
+            {fred && (
+              <div className="flex items-center gap-2 text-zinc-500 dark:text-zinc-400">
+                <span
+                  className={`w-1.5 h-1.5 rounded-full ${
+                    fred.bearPutGateActive ? 'bg-rose-500' : 'bg-zinc-400 dark:bg-zinc-600'
+                  }`}
+                />
+                <span>
+                  R12 Bear Puts:{' '}
+                  <span
+                    className={
+                      fred.bearPutGateActive
+                        ? 'text-rose-600 dark:text-rose-400 font-medium'
+                        : 'text-zinc-700 dark:text-zinc-300 font-medium'
+                    }
+                  >
+                    {fred.bearPutGateActive ? 'Active' : 'Off (Cash)'}
+                  </span>
+                </span>
+              </div>
+            )}
+          </div>
         </div>
+      )}
 
-        <QuantDashboard
-          sortBy={sortBy}
-          onSortByChange={setSortBy}
-          sortOrder={sortOrder}
-          onSortOrderChange={setSortOrder}
-          feedStatus={feedStatus}
-          dataMode={dataMode}
-          marketStatusLabel={marketStatusLabel}
-          lastUpdateLabel={lastUpdateLabel}
-          quantStatus={quantStatus}
-          quantConnected={quantConnected}
-          watchlistPersisted={watchlistPersisted}
-          benchmark={benchmark}
-          failedSymbols={failedSymbols}
-          isCapturing={isCapturing}
-          isSyncingSignals={isSyncingSignals}
-          captureStatus={captureStatus}
-          onCaptureSnapshots={handleCaptureSnapshots}
-          onSyncSignals={handleSyncSignals}
-          onRefreshOpportunities={fetchOpportunities}
-          tickers={tickers}
-          onAddTicker={handleAddTicker}
-          onRemoveTicker={handleRemoveTicker}
-        />
+      {/* Collapsible Watchlist & Sync Tools Drawer (Hidden by Default) */}
+      {showTools && (
+        <div className="border-b border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 px-4 sm:px-6 py-4">
+          <div className="max-w-7xl mx-auto space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-2">
+                <input
+                  value={tickerInput}
+                  onChange={(e) => setTickerInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      handleAddTicker();
+                    }
+                  }}
+                  placeholder="Add ticker (e.g. NVDA)"
+                  className="w-48 px-3 py-1.5 rounded-lg border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-950 text-xs focus:outline-none focus:border-zinc-400"
+                />
+                <button
+                  onClick={handleAddTicker}
+                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900 text-xs font-medium hover:opacity-90 transition"
+                >
+                  <Plus size={13} />
+                  Add
+                </button>
+              </div>
 
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  onClick={fetchOpportunities}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-zinc-200 dark:border-zinc-700 text-xs text-zinc-700 dark:text-zinc-300 hover:bg-zinc-50 dark:hover:bg-zinc-800"
+                >
+                  <RefreshCw size={12} />
+                  Refresh
+                </button>
+                <button
+                  onClick={handleSyncSignals}
+                  disabled={isSyncingSignals || tickers.length === 0}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-zinc-200 dark:border-zinc-700 text-xs text-zinc-700 dark:text-zinc-300 hover:bg-zinc-50 dark:hover:bg-zinc-800 disabled:opacity-50"
+                >
+                  <Newspaper size={12} />
+                  {isSyncingSignals ? 'Syncing…' : 'Sync News & Reddit'}
+                </button>
+                <button
+                  onClick={handleCaptureSnapshots}
+                  disabled={isCapturing || tickers.length === 0}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-zinc-200 dark:border-zinc-700 text-xs text-zinc-700 dark:text-zinc-300 hover:bg-zinc-50 dark:hover:bg-zinc-800 disabled:opacity-50"
+                >
+                  <Database size={12} />
+                  {isCapturing ? 'Saving…' : 'Capture Snapshot'}
+                </button>
+                <button
+                  onClick={() => setIsStreaming((v) => !v)}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-zinc-200 dark:border-zinc-700 text-xs text-zinc-700 dark:text-zinc-300 hover:bg-zinc-50 dark:hover:bg-zinc-800"
+                >
+                  {isStreaming ? <Pause size={12} /> : <Play size={12} />}
+                  {isStreaming ? 'Pause polling' : 'Resume polling'}
+                </button>
+              </div>
+            </div>
+
+            {statusNotice && (
+              <p className="text-xs text-zinc-500 dark:text-zinc-400">{statusNotice}</p>
+            )}
+
+            {failedSymbols.length > 0 && (
+              <p className="text-xs text-rose-600 dark:text-rose-400">
+                Unavailable: {failedSymbols.map((f) => `${f.symbol} (${f.reason})`).join(', ')}
+              </p>
+            )}
+
+            <div className="flex flex-wrap gap-1.5">
+              {tickers.map((t) => (
+                <span
+                  key={t}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950 text-xs font-medium text-zinc-700 dark:text-zinc-300"
+                >
+                  {t}
+                  <button
+                    onClick={() => handleRemoveTicker(t)}
+                    className="text-zinc-400 hover:text-rose-500 transition"
+                    aria-label={`Remove ${t}`}
+                  >
+                    <X size={11} />
+                  </button>
+                </span>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Main Content */}
+      <main className="max-w-7xl mx-auto px-4 sm:px-6 py-6">
         {activeTab === 'paper' ? (
           <PaperTradingPanel
             tickers={tickers}
@@ -582,47 +632,208 @@ export default function StockAnalysisPage() {
             refreshSignal={paperRefreshTick}
           />
         ) : (
-          <div className="space-y-5">
-            <DecisionWeightsPanel
-              opportunities={opportunities}
-              heldSymbols={heldSymbols}
-              activePortfolioName={activePortfolioMeta?.name ?? null}
-              activePolicyId={activePortfolioMeta?.policyId ?? null}
-              onJumpToTicker={(symbol) => {
-                const el = document.getElementById(`ticker-card-${symbol}`);
-                el?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-              }}
-              onOpenThesis={(sym) => setThesisModalSymbol(sym)}
-            />
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+            {/* Left Column: Calm Ranked Watchlist */}
+            <section className="lg:col-span-5 bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-xl overflow-hidden">
+              <div className="p-3.5 border-b border-zinc-100 dark:border-zinc-800 space-y-2.5">
+                <div className="flex items-center gap-2">
+                  <div className="relative flex-1">
+                    <Search
+                      size={13}
+                      className="absolute left-2.5 top-1/2 -translate-y-1/2 text-zinc-400"
+                    />
+                    <input
+                      value={searchQuery}
+                      onChange={(e) => setSearchQuery(e.target.value)}
+                      placeholder="Filter ticker…"
+                      className="w-full pl-8 pr-2.5 py-1.5 rounded-lg border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950 text-xs focus:outline-none focus:border-zinc-400"
+                    />
+                  </div>
 
-            <section className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
-              {orderedSymbols.map((ticker, idx) => (
-                <TickerSection
-                  key={ticker}
-                  ticker={ticker}
-                  rank={idx + 1}
-                  isHeldInPortfolio={heldSymbols.has(ticker)}
-                  opportunity={opportunityBySymbol[ticker] ?? null}
-                  legacySignal={legacySignalMap[ticker] ?? null}
-                  series={priceSeriesByTicker[ticker] ?? []}
-                  marketState={(marketStateByTicker[ticker] ?? 'UNKNOWN').toUpperCase()}
-                  sentimentSeries={sentimentByTicker[ticker] ?? []}
-                  pageLoadTimestamp={pageLoadTimestampRef.current}
+                  <select
+                    value={sortBy}
+                    onChange={(e) => setSortBy(e.target.value as OpportunitySortBy)}
+                    className="px-2.5 py-1.5 rounded-lg border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950 text-xs text-zinc-700 dark:text-zinc-300 focus:outline-none"
+                    aria-label="Sort watchlist"
+                  >
+                    <option value="score">Score</option>
+                    <option value="range52w">52W Range</option>
+                    <option value="inflow">Order Flow</option>
+                    <option value="upside">Upside</option>
+                    <option value="price">Price</option>
+                  </select>
+
+                  <button
+                    onClick={() => setSortOrder((o) => (o === 'desc' ? 'asc' : 'desc'))}
+                    className="p-1.5 rounded-lg border border-zinc-200 dark:border-zinc-800 text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-100"
+                    title={sortOrder === 'desc' ? 'Highest first' : 'Lowest first'}
+                  >
+                    {sortOrder === 'desc' ? <ArrowDown size={13} /> : <ArrowUp size={13} />}
+                  </button>
+                </div>
+
+                <div className="flex items-center gap-1">
+                  {(
+                    [
+                      ['all', `All (${orderedSymbols.length})`],
+                      ['top6', 'Top 6'],
+                      ['held', `Held (${heldSymbols.size})`],
+                      ['weak', 'Weak'],
+                    ] as const
+                  ).map(([key, label]) => (
+                    <button
+                      key={key}
+                      onClick={() => setListFilter(key)}
+                      className={`px-2.5 py-1 rounded-md text-[11px] font-medium transition ${
+                        listFilter === key
+                          ? 'bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-900'
+                          : 'text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100'
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="divide-y divide-zinc-100 dark:divide-zinc-800/80 max-h-[calc(100vh-230px)] overflow-y-auto">
+                {filteredSymbols.length === 0 ? (
+                  <div className="p-8 text-center text-xs text-zinc-400">
+                    No matching tickers.
+                  </div>
+                ) : (
+                  filteredSymbols.map((sym) => {
+                    const opp = opportunityBySymbol[sym] ?? null;
+                    const rank = rankBySymbol[sym];
+                    const isSelected = sym === selectedSymbol;
+                    const isHeld = heldSymbols.has(sym);
+                    const dayPct = opp?.valuation.dayChangePct ?? null;
+                    const flowLabel = opp?.orderFlow.flowLabel;
+                    const flowArrow =
+                      flowLabel === 'STRONG_INFLOW' || flowLabel === 'NET_INFLOW'
+                        ? '↑'
+                        : flowLabel === 'STRONG_OUTFLOW' || flowLabel === 'NET_OUTFLOW'
+                          ? '↓'
+                          : '·';
+
+                    return (
+                      <button
+                        key={sym}
+                        onClick={() => {
+                          userSelectedRef.current = true;
+                          setSelectedSymbol(sym);
+                        }}
+                        className={`w-full text-left px-4 py-3 flex items-center justify-between gap-3 transition ${
+                          isSelected
+                            ? 'bg-zinc-100/90 dark:bg-zinc-800/80'
+                            : 'hover:bg-zinc-50 dark:hover:bg-zinc-800/40'
+                        }`}
+                      >
+                        <div className="min-w-0 flex items-center gap-3">
+                          <span className="text-[11px] text-zinc-400 tabular-nums w-5 shrink-0">
+                            {rank}
+                          </span>
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-1.5">
+                              <span className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
+                                {sym}
+                              </span>
+                              {isHeld && (
+                                <span
+                                  className="text-[10px] text-zinc-400 dark:text-zinc-500"
+                                  title="Held in active bot portfolio"
+                                >
+                                  • held
+                                </span>
+                              )}
+                            </div>
+                            <div className="flex items-center gap-1.5 text-[11px] text-zinc-500 dark:text-zinc-400 mt-0.5">
+                              {opp ? (
+                                <>
+                                  <span
+                                    className={`w-1.5 h-1.5 rounded-full ${signalDotClass(
+                                      opp.scoring.actionLabel,
+                                      opp.scoring.fallingKnifeFlag,
+                                    )}`}
+                                  />
+                                  <span>{humanSignalLabel(opp.scoring.actionLabel)}</span>
+                                  <span className="text-zinc-300 dark:text-zinc-700">·</span>
+                                  <span
+                                    className={
+                                      flowArrow === '↑'
+                                        ? 'text-emerald-600 dark:text-emerald-400'
+                                        : flowArrow === '↓'
+                                          ? 'text-rose-600 dark:text-rose-400'
+                                          : 'text-zinc-400'
+                                    }
+                                  >
+                                    Flow {flowArrow}
+                                  </span>
+                                </>
+                              ) : (
+                                <span>Loading…</span>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-5 shrink-0 tabular-nums">
+                          <div className="text-right">
+                            <div className="text-sm font-medium text-zinc-900 dark:text-zinc-100">
+                              {opp ? `$${opp.valuation.currentPrice.toFixed(2)}` : '—'}
+                            </div>
+                            <div
+                              className={`text-[11px] ${
+                                dayPct === null
+                                  ? 'text-zinc-400'
+                                  : dayPct >= 0
+                                    ? 'text-emerald-600 dark:text-emerald-400'
+                                    : 'text-rose-600 dark:text-rose-400'
+                              }`}
+                            >
+                              {dayPct !== null
+                                ? `${dayPct >= 0 ? '+' : ''}${dayPct.toFixed(2)}%`
+                                : '—'}
+                            </div>
+                          </div>
+
+                          <div className="w-10 text-right">
+                            <span className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
+                              {opp ? opp.scoring.opportunityScore.toFixed(0) : '—'}
+                            </span>
+                          </div>
+                        </div>
+                      </button>
+                    );
+                  })
+                )}
+              </div>
+            </section>
+
+            {/* Right Column: Single-Stock Sticky Focus Panel */}
+            <section className="lg:col-span-7 lg:sticky lg:top-20">
+              {selectedSymbol ? (
+                <StockFocusPanel
+                  ticker={selectedSymbol}
+                  rank={rankBySymbol[selectedSymbol]}
+                  isHeld={heldSymbols.has(selectedSymbol)}
+                  opportunity={opportunityBySymbol[selectedSymbol] ?? null}
+                  intradaySeries={priceSeriesByTicker[selectedSymbol] ?? []}
                   onOpenThesis={(sym) => setThesisModalSymbol(sym)}
                   onOpenCorporateEvent={(sym) => setCorpModalSymbol(sym)}
-                  onQuickPaperBuy={handleQuickPaperBuy}
-                  hasActivePortfolio={Boolean(activePortfolioId)}
                 />
-              ))}
+              ) : (
+                <div className="bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-xl p-12 text-center text-sm text-zinc-400">
+                  Select a ticker to inspect its chart and score breakdown.
+                </div>
+              )}
             </section>
           </div>
         )}
 
-        <div className="mt-8 p-4 bg-yellow-50 dark:bg-yellow-900/20 border border-yellow-200 dark:border-yellow-800 rounded-lg">
-          <p className="text-sm text-yellow-800 dark:text-yellow-200 text-center">
-            ⚠️ <strong>Experimental Research Tool:</strong> High/Low range valuation, order-flow proxies, and composite scores are for experimental paper-trading calibration only—not financial advice.
-          </p>
-        </div>
+        <p className="mt-10 text-center text-[11px] text-zinc-400 dark:text-zinc-500">
+          Experimental paper-trading research tool — not financial advice.
+        </p>
       </main>
 
       <ThesisModal
@@ -643,7 +854,7 @@ export default function StockAnalysisPage() {
         }}
       />
 
-      <Footer showFullSections={true} />
+      <Footer showFullSections={false} />
     </div>
   );
 }
