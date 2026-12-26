@@ -1384,7 +1384,10 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, onAcce
       SCALE_MIN,
       Math.min(1, Math.min(availW / contentWidth, availH / contentHeight)),
     );
-    const nextScale = Math.min(SCALE_MAX, fitScale + SCALE_STEP * 2);
+    const isMobileViewport = typeof window !== 'undefined' && window.innerWidth < 768;
+    const nextScale = isMobileViewport
+      ? fitScale
+      : Math.min(SCALE_MAX, fitScale + SCALE_STEP * 2);
     const centeredX =
       leftInset + (stageDimensions.width - leftInset - contentWidth * nextScale) / 2 - minX * nextScale;
     const centeredY = topPad + (availH - contentHeight * nextScale) / 2 - minY * nextScale;
