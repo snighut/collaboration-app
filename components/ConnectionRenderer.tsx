@@ -650,6 +650,8 @@ const ConnectionRenderer: React.FC<ConnectionRendererProps> = ({
                 strokeWidth={borderThickness}
                 dash={dashArray}
                 opacity={isHovered || isActive ? 1 : 0.85}
+                listening={false}
+                perfectDrawEnabled={false}
               />
             );
 
@@ -749,6 +751,8 @@ const ConnectionRenderer: React.FC<ConnectionRendererProps> = ({
                 opacity={isHovered || isActive ? 1 : 0.85}
                 lineCap="round"
                 lineJoin="round"
+                listening={false}
+                perfectDrawEnabled={false}
               />
             );
 
@@ -1032,6 +1036,7 @@ const ConnectionRenderer: React.FC<ConnectionRendererProps> = ({
             <Path
               visible={isActive || isHovered || isFlowHighlighted || isBroken || isMitigated}
               listening={false}
+              perfectDrawEnabled={false}
               data={pathData}
               stroke={
                 isBroken
@@ -1056,6 +1061,7 @@ const ConnectionRenderer: React.FC<ConnectionRendererProps> = ({
               stroke="transparent"
               strokeWidth={20}
               hitStrokeWidth={20}
+              perfectDrawEnabled={false}
             />
             {renderConnection()}
             {/* Path-accurate, collision-free wrapped label */}
@@ -1073,9 +1079,8 @@ const ConnectionRenderer: React.FC<ConnectionRendererProps> = ({
                   stroke={pillStroke}
                   strokeWidth={1.25}
                   cornerRadius={6}
-                  shadowColor={isDarkMode ? 'rgba(0,0,0,0.45)' : 'rgba(15,23,42,0.12)'}
-                  shadowBlur={4}
-                  shadowOffsetY={1}
+                  shadowEnabled={false}
+                  perfectDrawEnabled={false}
                 />
                 <Text
                   text={labelLayout.text}
@@ -1086,6 +1091,7 @@ const ConnectionRenderer: React.FC<ConnectionRendererProps> = ({
                   align="center"
                   padding={5}
                   fill={textFill}
+                  perfectDrawEnabled={false}
                 />
               </Label>
             )}
