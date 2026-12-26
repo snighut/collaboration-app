@@ -638,6 +638,7 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, onAcce
   const [connectionDragEnd, setConnectionDragEnd] = useState<{ x: number; y: number } | null>(null);
   const textInputRef = useRef<HTMLTextAreaElement>(null);
   const stageRef = useRef<any>(null);
+  const layerRef = useRef<any>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const [stageDimensions, setStageDimensions] = useState({ width: 800, height: 600 });
   
@@ -1306,11 +1307,20 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, onAcce
     lastDist.current = 0;
   };
 
-  // Zoom control functions (always zoom around current viewport center so center stays centered)
+  const getDesktopLeftInset = useCallback(() => {
+    if (typeof window === 'undefined' || window.innerWidth < 768 || desktopPanelCollapsed) {
+      return 0;
+    }
+    return desktopPanelWidth;
+  }, [desktopPanelCollapsed, desktopPanelWidth]);
+
+  // Zoom control functions (always zoom around current visible viewport center so center stays centered)
   const zoomIn = () => {
     const stage = stageRef.current;
     const oldScale = stage ? stage.scaleX() : scale;
-    const cx = (stage ? stage.width() : stageDimensions.width) / 2;
+    const leftInset = getDesktopLeftInset();
+    const totalW = stage ? stage.width() : stageDimensions.width;
+    const cx = leftInset + (totalW - leftInset) / 2;
     const cy = (stage ? stage.height() : stageDimensions.height) / 2;
     zoomAroundPoint(oldScale + SCALE_STEP * 2, cx, cy);
   };
@@ -1318,7 +1328,9 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, onAcce
   const zoomOut = () => {
     const stage = stageRef.current;
     const oldScale = stage ? stage.scaleX() : scale;
-    const cx = (stage ? stage.width() : stageDimensions.width) / 2;
+    const leftInset = getDesktopLeftInset();
+    const totalW = stage ? stage.width() : stageDimensions.width;
+    const cx = leftInset + (totalW - leftInset) / 2;
     const cy = (stage ? stage.height() : stageDimensions.height) / 2;
     zoomAroundPoint(oldScale - SCALE_STEP * 2, cx, cy);
   };
@@ -1362,23 +1374,25 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, onAcce
     }
     const contentWidth = Math.max(1, maxX - minX);
     const contentHeight = Math.max(1, maxY - minY);
+    const leftInset = getDesktopLeftInset();
     const padX = 56;
     const topPad = 84;
     const bottomPad = 48;
-    const availW = Math.max(200, stageDimensions.width - padX * 2);
+    const availW = Math.max(200, stageDimensions.width - leftInset - padX * 2);
     const availH = Math.max(200, stageDimensions.height - topPad - bottomPad);
     const fitScale = Math.max(
       SCALE_MIN,
       Math.min(1, Math.min(availW / contentWidth, availH / contentHeight)),
     );
     const nextScale = Math.min(SCALE_MAX, fitScale + SCALE_STEP * 2);
-    const centeredX = (stageDimensions.width - contentWidth * nextScale) / 2 - minX * nextScale;
+    const centeredX =
+      leftInset + (stageDimensions.width - leftInset - contentWidth * nextScale) / 2 - minX * nextScale;
     const centeredY = topPad + (availH - contentHeight * nextScale) / 2 - minY * nextScale;
     const nextX = centeredX;
     const nextY = Math.max(topPad - minY * nextScale, centeredY);
     setScale(nextScale);
     dispatch({ type: 'UPDATE_STAGE', payload: { x: nextX, y: nextY } });
-  }, [canvasState.objects, canvasState.designGroups, stageDimensions.width, stageDimensions.height]);
+  }, [canvasState.objects, canvasState.designGroups, stageDimensions.width, stageDimensions.height, getDesktopLeftInset]);
 
   const didAutoFitRef = useRef<string | null>(null);
   useEffect(() => {
@@ -1415,7 +1429,7 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, onAcce
   }
 
   return (
-    <div className="h-full flex flex-col md:flex-row">
+    <div className="h-full flex flex-col md:block md:relative md:overflow-hidden">
        {showAuthModal && (
         <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-[3000]">
           <div className="bg-white p-8 rounded-lg shadow-xl w-full max-w-md">
@@ -1450,25 +1464,20 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, onAcce
           {saving ? 'Saving...' : saveSuccess ? 'Saved!' : isReadOnlyShowcase ? 'Save Copy' : 'Save'}
         </button>
       </div>
-      {/* Left Panel: Architecture Components (resizable & collapsible on desktop, accordion on mobile) */}
+      {/* Left Panel: Architecture Components (GPU-composited overlay slide on desktop so canvas never repaints; accordion on mobile) */}
       <aside
         data-testid="left-tool-panel"
-        style={
-          {
-            '--left-panel-width': `${desktopPanelCollapsed ? 0 : desktopPanelWidth}px`,
-            '--left-panel-content-width': `${desktopPanelWidth}px`,
-          } as React.CSSProperties
-        }
-        className={`w-full md:w-[var(--left-panel-width)] md:shrink-0 ${mobilePanelExpanded ? 'h-[40%]' : 'h-auto'} md:h-full bg-gray-50 dark:bg-neutral-800 ${
-          desktopPanelCollapsed ? 'md:border-r-0' : 'border-r border-gray-200 dark:border-neutral-700'
-        } flex flex-col md:overflow-hidden ${isResizingLeftPanel ? 'transition-none' : 'transition-[width] duration-200 ease-out'}`}
+        style={{ '--left-panel-width': `${desktopPanelWidth}px` } as React.CSSProperties}
+        className={`w-full md:w-[var(--left-panel-width)] md:absolute md:inset-y-0 md:left-0 md:z-40 ${mobilePanelExpanded ? 'h-[40%]' : 'h-auto'} md:h-full bg-gray-50/95 dark:bg-neutral-800/95 md:backdrop-blur-md border-r border-gray-200 dark:border-neutral-700 md:shadow-xl flex flex-col ${
+          desktopPanelCollapsed
+            ? 'md:-translate-x-full md:pointer-events-none'
+            : 'md:translate-x-0'
+        } ${isResizingLeftPanel ? 'transition-none' : 'md:transition-transform md:duration-200 md:ease-out'}`}
       >
-        {/* Desktop Panel Header with Collapse Toggle (fixed content width so collapse slides without squishing) */}
+        {/* Desktop Panel Header with Collapse Toggle */}
         <div
           aria-hidden={desktopPanelCollapsed}
-          className={`hidden md:flex items-center justify-between px-4 py-2 border-b border-gray-200 dark:border-neutral-700 bg-gray-100/70 dark:bg-neutral-800/90 shrink-0 md:w-[var(--left-panel-content-width)] ${
-            desktopPanelCollapsed ? 'pointer-events-none' : ''
-          }`}
+          className="hidden md:flex items-center justify-between px-4 py-2 border-b border-gray-200 dark:border-neutral-700 bg-gray-100/80 dark:bg-neutral-800/90 shrink-0"
         >
           <span className="text-[11px] font-bold tracking-wider text-gray-500 dark:text-gray-400 whitespace-nowrap">TOOL PANEL</span>
           <button
@@ -1515,12 +1524,10 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, onAcce
           </button>
         </div>
         
-        {/* Collapsible Content (fixed inner width on desktop so collapse slides cleanly without squishing items) */}
+        {/* Collapsible Content */}
         <div
           aria-hidden={desktopPanelCollapsed || undefined}
-          className={`${mobilePanelExpanded ? 'flex' : 'hidden'} md:flex flex-col gap-6 p-4 md:w-[var(--left-panel-content-width)] overflow-y-auto custom-scrollbar flex-1 ${
-            desktopPanelCollapsed ? 'md:pointer-events-none' : ''
-          }`}
+          className={`${mobilePanelExpanded ? 'flex' : 'hidden'} md:flex flex-col gap-6 p-4 overflow-y-auto custom-scrollbar flex-1`}
         >
         {/* DESIGN GROUPS Section */}
         <div>
@@ -1990,35 +1997,39 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, onAcce
           >Apply</button>
         </div>
         </div>
+        {/* Desktop Drag-Resize Divider (attached to right edge of overlay aside so resizing never repaints Konva) */}
+        {!desktopPanelCollapsed && (
+          <div
+            role="separator"
+            aria-orientation="vertical"
+            aria-label="Resize tool panel"
+            aria-valuemin={LEFT_PANEL_MIN}
+            aria-valuemax={LEFT_PANEL_MAX}
+            aria-valuenow={desktopPanelWidth}
+            data-testid="left-panel-resize-handle"
+            title="Drag to resize tool panel (double-click to reset)"
+            onMouseDown={handleLeftPanelResizeStart}
+            onDoubleClick={resetDesktopPanelWidth}
+            className={`hidden md:flex items-center justify-center absolute top-0 right-0 bottom-0 w-2 translate-x-1/2 z-50 cursor-col-resize group select-none transition-colors ${
+              isResizingLeftPanel
+                ? 'bg-teal-500/45'
+                : 'bg-transparent hover:bg-teal-500/30'
+            }`}
+          >
+            <div className="w-[2px] h-10 rounded-full bg-gray-300 dark:bg-neutral-600 group-hover:bg-teal-400 transition-colors" />
+          </div>
+        )}
       </aside>
 
-      {/* Desktop Drag-Resize Divider */}
-      {!desktopPanelCollapsed && (
-        <div
-          role="separator"
-          aria-orientation="vertical"
-          aria-label="Resize tool panel"
-          aria-valuemin={LEFT_PANEL_MIN}
-          aria-valuemax={LEFT_PANEL_MAX}
-          aria-valuenow={desktopPanelWidth}
-          data-testid="left-panel-resize-handle"
-          title="Drag to resize tool panel (double-click to reset)"
-          onMouseDown={handleLeftPanelResizeStart}
-          onDoubleClick={resetDesktopPanelWidth}
-          className={`hidden md:flex items-center justify-center w-1.5 -ml-[3px] z-20 cursor-col-resize shrink-0 group select-none transition-colors ${
-            isResizingLeftPanel
-              ? 'bg-teal-500/50'
-              : 'bg-transparent hover:bg-teal-500/35'
-          }`}
-        >
-          <div className="w-[2px] h-10 rounded-full bg-gray-300 dark:bg-neutral-600 group-hover:bg-teal-400 transition-colors" />
-        </div>
-      )}
-
-      {/* Right: Canvas */}
+      {/* Right: Full-Bleed Canvas (stays 100% viewport width on desktop for zero-lag 60fps panel slide) */}
       <section 
         ref={containerRef}
-        className="w-full flex-1 min-w-0 md:h-full relative bg-[radial-gradient(#e5e7eb_1px,transparent_1px)] dark:bg-[radial-gradient(#475569_1px,transparent_1px)] [background-size:20px_20px] overflow-hidden"
+        style={
+          {
+            '--canvas-left-inset': `${desktopPanelCollapsed ? 0 : desktopPanelWidth}px`,
+          } as React.CSSProperties
+        }
+        className="w-full flex-1 min-w-0 md:w-full md:h-full relative bg-[radial-gradient(#e5e7eb_1px,transparent_1px)] dark:bg-[radial-gradient(#475569_1px,transparent_1px)] [background-size:20px_20px] overflow-hidden"
       >
         {/* Desktop Expand Tool Panel Button (shown when collapsed) */}
         {desktopPanelCollapsed && (
@@ -2056,12 +2067,14 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, onAcce
         {canvasState.objects.length > 0 && (
           <div
             data-testid="canvas-intelligence-bar"
-            className={`absolute top-3 z-30 flex flex-wrap items-center gap-1.5 px-2.5 py-1.5 rounded-2xl bg-white/90 dark:bg-neutral-900/90 backdrop-blur-md border border-gray-200 dark:border-neutral-700 shadow-lg text-[11px] w-max transition-all ${
+            className={`absolute top-3 z-30 flex flex-wrap items-center gap-1.5 px-2.5 py-1.5 rounded-2xl bg-white/90 dark:bg-neutral-900/90 backdrop-blur-md border border-gray-200 dark:border-neutral-700 shadow-lg text-[11px] w-max ${
+              isResizingLeftPanel ? 'transition-none' : 'transition-[left,max-width] duration-200 ease-out'
+            } ${
               anyRightDrawerOpen
                 ? desktopPanelCollapsed
                   ? 'left-1/2 -translate-x-1/2 max-w-[calc(100%-24px)] justify-center md:left-24 md:translate-x-0 md:max-w-[calc(100%-616px)] md:justify-start'
-                  : 'left-1/2 -translate-x-1/2 max-w-[calc(100%-24px)] justify-center md:left-4 md:translate-x-0 md:max-w-[calc(100%-536px)] md:justify-start'
-                : 'left-1/2 -translate-x-1/2 max-w-[calc(100%-24px)] md:max-w-[calc(100%-96px)] justify-center'
+                  : 'left-1/2 -translate-x-1/2 max-w-[calc(100%-24px)] justify-center md:left-[calc(var(--canvas-left-inset)+16px)] md:translate-x-0 md:max-w-[calc(100%-var(--canvas-left-inset)-536px)] md:justify-start'
+                : 'left-1/2 -translate-x-1/2 max-w-[calc(100%-24px)] md:left-[calc(50%+var(--canvas-left-inset)/2)] md:max-w-[calc(100%-var(--canvas-left-inset)-96px)] justify-center'
             }`}
           >
             {/* Interactive Flow Walkthrough Selector + Manual Flow Builder */}
@@ -2225,10 +2238,12 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, onAcce
         {(activeFlow || outageSim || flowDraft) && (
           <div
             data-testid="canvas-overlay-banner"
-            className={`absolute bottom-4 z-30 rounded-xl border px-3.5 py-2.5 shadow-xl backdrop-blur-md text-xs transition-all ${
+            className={`absolute bottom-4 z-30 rounded-xl border px-3.5 py-2.5 shadow-xl backdrop-blur-md text-xs ${
+              isResizingLeftPanel ? 'transition-none' : 'transition-[left,max-width] duration-200 ease-out'
+            } ${
               anyRightDrawerOpen
-                ? 'left-1/2 -translate-x-1/2 max-w-[640px] w-[90%] md:left-4 md:translate-x-0 md:w-auto md:max-w-[calc(100%-540px)]'
-                : 'left-1/2 -translate-x-1/2 max-w-[640px] w-[90%]'
+                ? 'left-1/2 -translate-x-1/2 max-w-[640px] w-[90%] md:left-[calc(var(--canvas-left-inset)+16px)] md:translate-x-0 md:w-auto md:max-w-[calc(100%-var(--canvas-left-inset)-540px)]'
+                : 'left-1/2 -translate-x-1/2 max-w-[640px] w-[90%] md:left-[calc(50%+var(--canvas-left-inset)/2)]'
             } ${
               outageSim
                 ? 'bg-red-950/90 border-red-700 text-red-50'
@@ -2344,9 +2359,17 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, onAcce
           scaleX={scale}
           scaleY={scale}
           onWheel={handleWheel}
+          onDragStart={(e) => {
+            // Skip expensive hit-graph redraws while panning the Stage
+            if (e.target === e.target.getStage()) {
+              layerRef.current?.listening(false);
+            }
+          }}
           onDragEnd={(e) => {
             // Only update canvas position when the Stage itself was dragged (ignore bubbling child drags)
             if (e.target !== e.target.getStage()) return;
+            layerRef.current?.listening(true);
+            layerRef.current?.drawHit();
             if (!isDraggingObject) {
               dispatch({
                 type: 'UPDATE_STAGE',
@@ -2437,7 +2460,7 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, onAcce
             }
           }}
         >
-          <Layer>
+          <Layer ref={layerRef}>
             {c4View === 'groups' && (canvasState.designGroups?.length || 0) > 0 ? (() => {
               const groups = canvasState.designGroups || [];
               const groupBounds = groups.map((g, idx) => {
@@ -2787,7 +2810,7 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, onAcce
             <div
               data-testid="connection-editor-bar"
               onMouseDown={(e) => e.stopPropagation()}
-              className={`absolute left-1/2 -translate-x-1/2 z-40 flex flex-wrap items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-2xl bg-white/95 dark:bg-neutral-900/95 backdrop-blur-md border border-gray-200 dark:border-neutral-700 shadow-2xl text-xs w-max max-w-[calc(100%-24px)] md:max-w-[calc(100%-112px)] ${
+              className={`absolute left-1/2 -translate-x-1/2 md:left-[calc(50%+var(--canvas-left-inset)/2)] z-40 flex flex-wrap items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-2xl bg-white/95 dark:bg-neutral-900/95 backdrop-blur-md border border-gray-200 dark:border-neutral-700 shadow-2xl text-xs w-max max-w-[calc(100%-24px)] md:max-w-[calc(100%-var(--canvas-left-inset)-112px)] ${
                 hasBottomBanner ? 'bottom-[86px]' : 'bottom-4'
               }`}
             >

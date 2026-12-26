@@ -277,8 +277,11 @@ const DraggableObject: React.FC<DraggableObjectProps> = ({
               width={displayWidth}
               height={displayHeight}
               fill={obj.backgroundColor || 'white'}
-              shadowBlur={active ? 10 : 5}
+              shadowEnabled={active}
+              shadowBlur={active ? 10 : 0}
               shadowOpacity={0.3}
+              shadowForStrokeEnabled={false}
+              perfectDrawEnabled={false}
               opacity={isGrayedOut && !active ? 0.4 : 1}
             />
             <KonvaText
@@ -535,9 +538,12 @@ const DraggableObject: React.FC<DraggableObjectProps> = ({
               stroke={obj.borderColor || componentDef.color}
               strokeWidth={2}
               cornerRadius={8}
-              shadowBlur={active ? 12 : 6}
+              shadowEnabled={active}
+              shadowBlur={active ? 12 : 0}
               shadowOpacity={0.3}
               shadowColor="#000000"
+              shadowForStrokeEnabled={false}
+              perfectDrawEnabled={false}
               opacity={isGrayedOut && !active ? 0.4 : 1}
             />
             
@@ -557,6 +563,8 @@ const DraggableObject: React.FC<DraggableObjectProps> = ({
                 opacity={1}
                 lineCap="round"
                 lineJoin="round"
+                listening={false}
+                perfectDrawEnabled={false}
               />
             )}
             
