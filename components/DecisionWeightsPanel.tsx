@@ -95,7 +95,11 @@ export default function DecisionWeightsPanel({
             {activePortfolioName && (
               <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-300">
                 Active Bot: {activePortfolioName}
-                {activePolicyId === 'rotation-top6-20d-spy200' ? ' (Top-6 + SPY200)' : ''}
+                {activePolicyId === 'leader-pullback-top6-20d-spy200'
+                  ? ' (12m Leader + 30d Dip + SPY200)'
+                  : activePolicyId === 'rotation-top6-20d-spy200'
+                    ? ' (Top-6 + SPY200)'
+                    : ''}
               </span>
             )}
           </div>

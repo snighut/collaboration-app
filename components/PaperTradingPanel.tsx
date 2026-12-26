@@ -102,7 +102,7 @@ function fmtUsd(value: number): string {
 
 interface PolicyMeta {
   policyId: string;
-  strategyType: 'ROTATION_20D' | 'SWING_BASELINE';
+  strategyType: 'ROTATION_20D' | 'LEADER_PULLBACK_20D' | 'SWING_BASELINE';
   usesSpy200Overlay: boolean;
   topK: number | null;
   rebalanceIntervalDays: number | null;
@@ -113,14 +113,20 @@ interface PolicyMeta {
 
 const POLICY_OPTIONS = [
   {
+    id: 'leader-pullback-top6-20d-spy200',
+    label: '12m Leader + 30d Dip + Flow + SPY200 (50-Stock Trap-Proof — +212% 4y, 1.80 PF)',
+    defaultName: '12m Leader Pullback (Trap-Proof + SPY200)',
+    defaultMaxPositionPct: 0.2,
+  },
+  {
     id: 'rotation-top6-20d-spy200',
-    label: '20d Top-6 Rotation + SPY200 Bear Overlay (Recommended — 2.33 PF, 14.6% MaxDD)',
+    label: '20d Top-6 Quality Dip + SPY200 Bear Overlay (20 Blue Chips — 2.33 PF, 14.6% MaxDD)',
     defaultName: 'Top-6 Rotation (HL+Flow+SPY200)',
     defaultMaxPositionPct: 0.2,
   },
   {
     id: 'rotation-top6-20d',
-    label: '20d Top-6 Rotation — High/Low + Order Flow (4y +151%, 2.87 PF)',
+    label: '20d Top-6 Quality Dip — High/Low + Order Flow (4y +151%, 2.87 PF)',
     defaultName: 'Top-6 Rotation (HL+Flow)',
     defaultMaxPositionPct: 0.2,
   },
@@ -133,6 +139,8 @@ const POLICY_OPTIONS = [
 ] as const;
 
 function formatPolicyBadge(policyId: string): string {
+  if (policyId === 'leader-pullback-top6-20d-spy200') return '12m Leader + 30d Dip + SPY200';
+  if (policyId === 'leader-pullback-top6-20d') return '12m Leader + 30d Dip';
   if (policyId === 'rotation-top6-20d-spy200') return '20d Top-6 + SPY200';
   if (policyId === 'rotation-top6-20d') return '20d Top-6 Rotation';
   return policyId;
@@ -359,11 +367,15 @@ export default function PaperTradingPanel({
                   <Play size={13} />
                   {isBusy
                     ? 'Running...'
-                    : policyMeta?.strategyType === 'ROTATION_20D'
-                      ? 'Run 20d Rotation Step'
-                      : 'Step Baseline v1 Policy'}
+                    : policyMeta?.strategyType === 'LEADER_PULLBACK_20D'
+                      ? 'Run 12m Leader Step'
+                      : policyMeta?.strategyType === 'ROTATION_20D'
+                        ? 'Run 20d Rotation Step'
+                        : 'Step Baseline v1 Policy'}
                 </button>
-                {policyMeta?.strategyType === 'ROTATION_20D' && !policyMeta.rebalanceDue && (
+                {(policyMeta?.strategyType === 'ROTATION_20D' ||
+                  policyMeta?.strategyType === 'LEADER_PULLBACK_20D') &&
+                  !policyMeta.rebalanceDue && (
                   <button
                     onClick={() => handleRunPolicyStep(true)}
                     disabled={isBusy}
@@ -390,10 +402,13 @@ export default function PaperTradingPanel({
             <span className="px-2 py-0.5 rounded-full bg-indigo-100 dark:bg-indigo-900/40 text-indigo-700 dark:text-indigo-300 font-semibold">
               Policy: {formatPolicyBadge(policyMeta.policyId)}
             </span>
-            {policyMeta.strategyType === 'ROTATION_20D' && (
+            {(policyMeta.strategyType === 'ROTATION_20D' ||
+              policyMeta.strategyType === 'LEADER_PULLBACK_20D') && (
               <>
                 <span className="px-2 py-0.5 rounded-full bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-700">
-                  Top-{policyMeta.topK ?? 6} High/Low + Order Flow
+                  {policyMeta.strategyType === 'LEADER_PULLBACK_20D'
+                    ? `Top-${policyMeta.topK ?? 6} 12m Leaders (>SMA200) + 30d Dip + Flow`
+                    : `Top-${policyMeta.topK ?? 6} High/Low + Order Flow`}
                 </span>
                 {policyMeta.usesSpy200Overlay && (
                   <span className="px-2 py-0.5 rounded-full bg-emerald-100 dark:bg-emerald-900/40 text-emerald-700 dark:text-emerald-300 font-medium">
