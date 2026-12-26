@@ -10,6 +10,7 @@ import {
   TickerOpportunitySnapshot,
 } from '@/lib/quantTypes';
 import QuantDashboard from '@/components/QuantDashboard';
+import DecisionWeightsPanel from '@/components/DecisionWeightsPanel';
 import TickerSection from '@/components/TickerSection';
 import ThesisModal from '@/components/ThesisModal';
 import CorporateEventModal from '@/components/CorporateEventModal';
@@ -74,6 +75,8 @@ export default function StockAnalysisPage() {
   const [corpModalSymbol, setCorpModalSymbol] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<'scanner' | 'paper'>('scanner');
   const [activePortfolioId, setActivePortfolioId] = useState<string | null>(null);
+  const [activePortfolioMeta, setActivePortfolioMeta] = useState<{ name: string; policyId: string } | null>(null);
+  const [heldSymbols, setHeldSymbols] = useState<Set<string>>(new Set());
   const [paperRefreshTick, setPaperRefreshTick] = useState(0);
 
   const pageLoadTimestampRef = useRef(Date.now());
@@ -107,6 +110,46 @@ export default function StockAnalysisPage() {
     };
   }, []);
 
+  // Auto-hydrate active synthetic portfolio & its open holdings so Buy $5k & HELD badges work immediately on load
+  useEffect(() => {
+    let active = true;
+    const loadActivePortfolio = async () => {
+      try {
+        const res = await fetch('/api/stock/paper', { cache: 'no-store' });
+        if (!res.ok) return;
+        const data = await res.json();
+        const items: Array<{ id: string; name: string; policyId: string }> = Array.isArray(data?.items)
+          ? data.items
+          : [];
+        if (!active || items.length === 0) return;
+
+        const chosen =
+          items.find((p) => p.id === activePortfolioId) ??
+          items.find((p) => p.policyId === 'rotation-top6-20d-spy200') ??
+          items[0];
+        if (!activePortfolioId) setActivePortfolioId(chosen.id);
+        setActivePortfolioMeta({ name: chosen.name, policyId: chosen.policyId });
+
+        const detailRes = await fetch(
+          `/api/stock/paper?portfolioId=${encodeURIComponent(chosen.id)}`,
+          { cache: 'no-store' },
+        );
+        if (!detailRes.ok || !active) return;
+        const detail = await detailRes.json();
+        const openPos: Array<{ symbol: string }> = Array.isArray(detail?.details?.openPositions)
+          ? detail.details.openPositions
+          : [];
+        setHeldSymbols(new Set(openPos.map((p) => p.symbol)));
+      } catch {
+        // Non-blocking
+      }
+    };
+    loadActivePortfolio();
+    return () => {
+      active = false;
+    };
+  }, [activePortfolioId, paperRefreshTick]);
+
   // Fetch Quant v2 Opportunities (High/Low + Order Flow + User Thesis)
   const fetchOpportunities = useCallback(async () => {
     if (tickers.length === 0) {
@@ -131,12 +174,24 @@ export default function StockAnalysisPage() {
       }
 
       const payload = (await response.json()) as OpportunitiesResponse;
-      setOpportunities(Array.isArray(payload.ranked) ? payload.ranked : []);
+      const rankedItems = Array.isArray(payload.ranked) ? payload.ranked : [];
+      setOpportunities(rankedItems);
       setFailedSymbols(Array.isArray(payload.failed) ? payload.failed : []);
       setBenchmark(payload.benchmark ?? null);
       setQuantConnected(true);
       setQuantStatus(`Quant v2 active (${payload.provider}, ${payload.count} ranked)`);
       setLastUpdateAt(payload.timestamp || Date.now());
+
+      // Derive clean Market Open/Closed status from quant-service's accurate trading-period detector
+      const quantStates = rankedItems
+        .map((item) => (item.meta?.marketState ?? 'UNKNOWN').toUpperCase())
+        .filter((s) => s !== 'UNKNOWN');
+      if (quantStates.some((s) => s === 'REGULAR')) setMarketStatusLabel('Market Open');
+      else if (quantStates.some((s) => ['PRE', 'POST', 'PREPRE', 'POSTPOST'].includes(s))) {
+        setMarketStatusLabel('Extended Hours');
+      } else if (quantStates.length > 0 && quantStates.every((s) => s === 'CLOSED')) {
+        setMarketStatusLabel('Market Closed');
+      }
     } catch {
       setQuantConnected(false);
       setQuantStatus('Quant v2 service unavailable');
@@ -527,24 +582,40 @@ export default function StockAnalysisPage() {
             refreshSignal={paperRefreshTick}
           />
         ) : (
-          <section className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
-            {orderedSymbols.map((ticker) => (
-              <TickerSection
-                key={ticker}
-                ticker={ticker}
-                opportunity={opportunityBySymbol[ticker] ?? null}
-                legacySignal={legacySignalMap[ticker] ?? null}
-                series={priceSeriesByTicker[ticker] ?? []}
-                marketState={(marketStateByTicker[ticker] ?? 'UNKNOWN').toUpperCase()}
-                sentimentSeries={sentimentByTicker[ticker] ?? []}
-                pageLoadTimestamp={pageLoadTimestampRef.current}
-                onOpenThesis={(sym) => setThesisModalSymbol(sym)}
-                onOpenCorporateEvent={(sym) => setCorpModalSymbol(sym)}
-                onQuickPaperBuy={handleQuickPaperBuy}
-                hasActivePortfolio={Boolean(activePortfolioId)}
-              />
-            ))}
-          </section>
+          <div className="space-y-5">
+            <DecisionWeightsPanel
+              opportunities={opportunities}
+              heldSymbols={heldSymbols}
+              activePortfolioName={activePortfolioMeta?.name ?? null}
+              activePolicyId={activePortfolioMeta?.policyId ?? null}
+              onJumpToTicker={(symbol) => {
+                const el = document.getElementById(`ticker-card-${symbol}`);
+                el?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+              }}
+              onOpenThesis={(sym) => setThesisModalSymbol(sym)}
+            />
+
+            <section className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+              {orderedSymbols.map((ticker, idx) => (
+                <TickerSection
+                  key={ticker}
+                  ticker={ticker}
+                  rank={idx + 1}
+                  isHeldInPortfolio={heldSymbols.has(ticker)}
+                  opportunity={opportunityBySymbol[ticker] ?? null}
+                  legacySignal={legacySignalMap[ticker] ?? null}
+                  series={priceSeriesByTicker[ticker] ?? []}
+                  marketState={(marketStateByTicker[ticker] ?? 'UNKNOWN').toUpperCase()}
+                  sentimentSeries={sentimentByTicker[ticker] ?? []}
+                  pageLoadTimestamp={pageLoadTimestampRef.current}
+                  onOpenThesis={(sym) => setThesisModalSymbol(sym)}
+                  onOpenCorporateEvent={(sym) => setCorpModalSymbol(sym)}
+                  onQuickPaperBuy={handleQuickPaperBuy}
+                  hasActivePortfolio={Boolean(activePortfolioId)}
+                />
+              ))}
+            </section>
+          </div>
         )}
 
         <div className="mt-8 p-4 bg-yellow-50 dark:bg-yellow-900/20 border border-yellow-200 dark:border-yellow-800 rounded-lg">
