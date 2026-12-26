@@ -1388,7 +1388,7 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, onAcce
     const centeredX =
       leftInset + (stageDimensions.width - leftInset - contentWidth * nextScale) / 2 - minX * nextScale;
     const centeredY = topPad + (availH - contentHeight * nextScale) / 2 - minY * nextScale;
-    const nextX = centeredX;
+    const nextX = Math.max(leftInset + 32 - minX * nextScale, centeredX);
     const nextY = Math.max(topPad - minY * nextScale, centeredY);
     setScale(nextScale);
     dispatch({ type: 'UPDATE_STAGE', payload: { x: nextX, y: nextY } });
