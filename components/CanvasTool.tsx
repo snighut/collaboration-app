@@ -640,7 +640,7 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, onAcce
   const stageRef = useRef<any>(null);
   const layerRef = useRef<any>(null);
   const containerRef = useRef<HTMLDivElement>(null);
-  const [stageDimensions, setStageDimensions] = useState({ width: 800, height: 600 });
+  const [stageDimensions, setStageDimensions] = useState({ width: 0, height: 0 });
   
   // Zoom/scale state for pinch and wheel zoom
   const [scale, setScale] = useState(1);
@@ -1372,14 +1372,17 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, onAcce
       dispatch({ type: 'UPDATE_STAGE', payload: { x: 0, y: 0 } });
       return;
     }
+    const stageW = containerRef.current?.offsetWidth || stageDimensions.width;
+    const stageH = containerRef.current?.offsetHeight || stageDimensions.height;
+    if (stageW <= 100 || stageH <= 100) return;
     const contentWidth = Math.max(1, maxX - minX);
     const contentHeight = Math.max(1, maxY - minY);
     const leftInset = getDesktopLeftInset();
     const padX = 56;
     const topPad = 84;
     const bottomPad = 48;
-    const availW = Math.max(200, stageDimensions.width - leftInset - padX * 2);
-    const availH = Math.max(200, stageDimensions.height - topPad - bottomPad);
+    const availW = Math.max(200, stageW - leftInset - padX * 2);
+    const availH = Math.max(200, stageH - topPad - bottomPad);
     const fitScale = Math.max(
       SCALE_MIN,
       Math.min(1, Math.min(availW / contentWidth, availH / contentHeight)),
@@ -1389,7 +1392,7 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, onAcce
       ? fitScale
       : Math.min(SCALE_MAX, fitScale + SCALE_STEP * 2);
     const centeredX =
-      leftInset + (stageDimensions.width - leftInset - contentWidth * nextScale) / 2 - minX * nextScale;
+      leftInset + (stageW - leftInset - contentWidth * nextScale) / 2 - minX * nextScale;
     const centeredY = topPad + (availH - contentHeight * nextScale) / 2 - minY * nextScale;
     const nextX = Math.max(leftInset + 32 - minX * nextScale, centeredX);
     const nextY = Math.max(topPad - minY * nextScale, centeredY);
