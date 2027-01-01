@@ -9,6 +9,7 @@ import { supabase } from '../lib/supabaseClient';
 import { readChatStream, ChatStreamError, CHAT_PHASE_LABELS, type ChatPhase } from '../lib/chatStream';
 import { answerChatAttachment, MAX_ATTACHMENT_PROMPT_LENGTH, validateChatAttachmentSelection } from '../lib/chatAttachments';
 import { prepareChatHistory } from '../lib/chatHistory';
+import { recordCanvasDebugEvent } from '../lib/canvasDebugTrace';
 import {
   DEFAULT_GENERATION_OPTIONS, DesignGenerationError, createDesignGenerationCancellation, generateDesignStream, generationMeetsQuality,
   isDesignId, persistSavedDraft, prepareDesignHistory, recoverSavedDraft,
@@ -271,10 +272,29 @@ const ChatSidebar: React.FC<{ sourceDesignId?: string; sourceDesignName?: string
       ]);
     };
 
+    const chatStartedAt = Date.now();
+    recordCanvasDebugEvent({
+      source: 'chat',
+      phase: attachment ? 'attachment-start' : 'start',
+      status: 'info',
+      route: useQwen ? 'qwen' : 'openai',
+      ...(sourceDesignId ? { designId: sourceDesignId } : {}),
+    });
+
     try {
       if (attachment) {
         const response = await answerChatAttachment(prompt, attachment, session?.access_token, context.history, {
-          onStatus: phase => { if (isCurrentConversation()) setChatPhase(phase); },
+          onStatus: phase => {
+            if (isCurrentConversation()) setChatPhase(phase);
+            recordCanvasDebugEvent({ source: 'chat', phase, status: 'info', route: 'attachment' });
+          },
+        });
+        recordCanvasDebugEvent({
+          source: 'chat',
+          phase: 'complete',
+          status: 'ok',
+          route: 'attachment',
+          durationMs: Date.now() - chatStartedAt,
         });
         addReply(response);
         return;
@@ -297,7 +317,10 @@ const ChatSidebar: React.FC<{ sourceDesignId?: string; sourceDesignName?: string
       try {
         for await (const content of readChatStream(stream, {
           requireDone: true,
-          onStatus: phase => { if (isCurrentConversation()) setChatPhase(phase); },
+          onStatus: phase => {
+            if (isCurrentConversation()) setChatPhase(phase);
+            recordCanvasDebugEvent({ source: 'chat', phase, status: 'info', route: useQwen ? 'qwen' : 'openai' });
+          },
         })) {
           if (!isCurrentConversation()) return;
           completion += content;
@@ -305,12 +328,25 @@ const ChatSidebar: React.FC<{ sourceDesignId?: string; sourceDesignName?: string
         }
       } catch (readError) {
         if (!completion) throw readError;
+        recordCanvasDebugEvent({
+          source: 'chat',
+          phase: 'interrupted',
+          status: 'warn',
+          durationMs: Date.now() - chatStartedAt,
+        });
         console.warn('Chat stream interrupted after receiving a partial response.', readError);
         setContextNotice('The response was interrupted. The partial answer is shown; retry before relying on it.');
       }
 
       if (!isCurrentConversation()) return;
       if (!completion.trim()) throw new Error('The model returned an empty answer.');
+      recordCanvasDebugEvent({
+        source: 'chat',
+        phase: 'complete',
+        status: 'ok',
+        route: useQwen ? 'qwen' : 'openai',
+        durationMs: Date.now() - chatStartedAt,
+      });
       addReply(completion);
       setStreamingCompletion('');
     } catch (error) {
@@ -399,6 +435,13 @@ const ChatSidebar: React.FC<{ sourceDesignId?: string; sourceDesignName?: string
     setContextNotice(context.droppedMessages
       ? 'Earlier conversation messages were omitted from generation to fit the context limits. They remain visible above.'
       : '');
+    const genStartedAt = Date.now();
+    recordCanvasDebugEvent({
+      source: 'generation',
+      phase: 'start',
+      status: 'info',
+      ...(refineAsNewDraft && isDesignId(sourceDesignId) ? { designId: sourceDesignId } : {}),
+    });
     try {
       const result = await generateDesignStream({
         query, history: context.history,
@@ -410,10 +453,25 @@ const ChatSidebar: React.FC<{ sourceDesignId?: string; sourceDesignName?: string
           if (!isCurrent()) return;
           cancellation.onProgress(progress);
           setGenerationProgress(progress);
+          recordCanvasDebugEvent({
+            source: 'generation',
+            phase: progress.phase,
+            status: 'info',
+            ...(progress.runId ? { runId: progress.runId } : {}),
+            durationMs: Date.now() - genStartedAt,
+          });
         },
         onDraft: rememberDraft,
       });
       if (!isCurrent()) return;
+      recordCanvasDebugEvent({
+        source: 'generation',
+        phase: 'complete',
+        status: generationMeetsQuality(result) ? 'ok' : 'warn',
+        designId: result.designId,
+        durationMs: Date.now() - genStartedAt,
+        detail: `${result.metadata.componentsCount} nodes · ${result.metadata.connectionsCount} edges`,
+      });
       rememberDraft({ designId: result.designId, name: result.name, ...result.metadata });
       setGenerationNotice(cancellation.isStopRequested()
         ? 'Generation finished before the stop took effect. The saved draft is available for review.' : '');
