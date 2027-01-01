@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { Connection, DesignGroup, DesignItem } from '@/types';
 import { ARCHITECTURE_COMPONENTS } from '@/constants';
 
@@ -148,14 +148,39 @@ export function DesignThumbnail({
   connections?: Connection[];
   designGroups?: DesignGroup[];
 }) {
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const [isVisible, setIsVisible] = useState(
+    () => typeof IntersectionObserver === 'undefined',
+  );
   const [privateUrl, setPrivateUrl] = useState<string>();
   const [failed, setFailed] = useState(false);
   const needsAuthFetch =
     typeof src === 'string' && src.startsWith('/api/lab-thumbnails/') && !isPublic;
 
   useEffect(() => {
+    if (!needsAuthFetch || isVisible) return;
+    if (typeof IntersectionObserver === 'undefined') {
+      setIsVisible(true);
+      return;
+    }
+    const el = containerRef.current;
+    if (!el) return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          setIsVisible(true);
+          observer.disconnect();
+        }
+      },
+      { rootMargin: '250px' },
+    );
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [needsAuthFetch, isVisible]);
+
+  useEffect(() => {
     setFailed(false);
-    if (!needsAuthFetch || !src) return;
+    if (!needsAuthFetch || !src || !isVisible) return;
     const controller = new AbortController();
     let objectUrl: string | undefined;
     fetch(src, {
@@ -176,7 +201,7 @@ export function DesignThumbnail({
       if (objectUrl) URL.revokeObjectURL(objectUrl);
       setPrivateUrl(undefined);
     };
-  }, [src, accessToken, needsAuthFetch]);
+  }, [src, accessToken, needsAuthFetch, isVisible]);
 
   const imageUrl = !failed && src ? (needsAuthFetch ? privateUrl : src) : undefined;
   if (imageUrl) {
@@ -184,6 +209,7 @@ export function DesignThumbnail({
       <img
         src={imageUrl}
         alt={alt}
+        loading="lazy"
         className={className}
         onError={() => setFailed(true)}
       />
@@ -191,13 +217,15 @@ export function DesignThumbnail({
   }
   if (items && items.length > 0) {
     return (
-      <DesignMinimap
-        items={items}
-        connections={connections}
-        designGroups={designGroups}
-        className={className}
-      />
+      <div ref={containerRef} className={className}>
+        <DesignMinimap
+          items={items}
+          connections={connections}
+          designGroups={designGroups}
+          className="h-full w-full"
+        />
+      </div>
     );
   }
-  return null;
+  return <div ref={containerRef} className={className} />;
 }

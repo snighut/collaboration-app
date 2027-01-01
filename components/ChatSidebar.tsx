@@ -857,7 +857,14 @@ const ChatSidebar: React.FC<{ sourceDesignId?: string; sourceDesignName?: string
               {lastSavedDraft && (
                 <div className="rounded-lg border border-sky-200 dark:border-sky-900 p-2 text-xs text-gray-700 dark:text-gray-300">
                   <p>Last saved draft (review required): {lastSavedDraft.name}</p>
-                  <a className="rounded-sm text-sky-700 dark:text-sky-300 underline hover:text-sky-900 dark:hover:text-sky-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500" href={`/design?id=${lastSavedDraft.designId}`}>Open draft</a>
+                  <a
+                    className="rounded-sm text-sky-700 dark:text-sky-300 underline hover:text-sky-900 dark:hover:text-sky-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500"
+                    href={`/design?id=${lastSavedDraft.designId}`}
+                    target={isGeneratingDesign ? '_blank' : undefined}
+                    rel={isGeneratingDesign ? 'noopener noreferrer' : undefined}
+                  >
+                    {isGeneratingDesign ? 'Preview draft (new tab)' : 'Open draft'}
+                  </a>
                   <p>Kept even if generation stops or disconnects. Available again in this tab after reload.</p>
                 </div>
               )}
