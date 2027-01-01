@@ -416,3 +416,9 @@ export function persistSavedDraft(storage: Pick<Storage, 'setItem'>, owner: stri
     }));
   } catch { /* Recovery links still work in memory when browser storage is unavailable. */ }
 }
+
+export function clearSavedDraft(storage: Pick<Storage, 'removeItem'>, owner: string) {
+  try {
+    storage.removeItem(`design-generation-draft:${owner}`);
+  } catch { /* Ignore storage errors. */ }
+}
