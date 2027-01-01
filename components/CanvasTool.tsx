@@ -12,7 +12,9 @@ import ConnectionRenderer from './ConnectionRenderer';
 import DesignGroupRenderer from './DesignGroupRenderer';
 import NodeInspectorDrawer from './NodeInspectorDrawer';
 import ArchitectureReviewDrawer, { type ReviewDrawerTab } from './ArchitectureReviewDrawer';
+import dynamic from 'next/dynamic';
 import FlowEditorDrawer from './FlowEditorDrawer';
+import { recordCanvasDebugEvent } from '../lib/canvasDebugTrace';
 import type { NodeRuntimeSpec } from '../lib/nodeInspector';
 import {
   extractCanvasFlows,
@@ -26,6 +28,11 @@ import {
   isArchNode,
   type ManualFlowDraft,
 } from '../lib/architectureAnalysis';
+
+const LazyCanvasDebugPanel = dynamic(
+  () => import('./CanvasDebugPanel').then((mod) => mod.CanvasDebugPanel),
+  { ssr: false },
+);
 import { Save } from 'lucide-react';
 import { saveDesign, getDesign } from '../app/actions/designs';
 import { uploadThumbnail } from '../app/actions/uploadThumbnail';
@@ -193,6 +200,7 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, onAcce
   const [selectedConnectionType, setSelectedConnectionType] = useState<ConnectionType>(ConnectionType.DEFAULT);
   const [showAllConnectionTypes, setShowAllConnectionTypes] = useState<boolean>(false);
   const [showDebugPanel, setShowDebugPanel] = useState<boolean>(false);
+  const [dataProvenance, setDataProvenance] = useState<'server' | 'cache' | 'new' | 'dirty'>('new');
   useEffect(() => {
     if (typeof window === 'undefined') return;
     setShowDebugPanel(new URLSearchParams(window.location.search).get('debug') === '1');
@@ -417,10 +425,24 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, onAcce
           clearDesignCache(anonNewKey);
         }
       }
-      if (cached) dispatch({ type: 'SET_STATE', payload: cached });
+      if (cached) {
+        dispatch({ type: 'SET_STATE', payload: cached });
+        setDataProvenance('cache');
+        recordCanvasDebugEvent({
+          source: 'load',
+          phase: 'cache-restored',
+          status: 'ok',
+          designId: 'new',
+          detail: `${cached.objects?.length ?? 0} objects from local cache`,
+        });
+      } else {
+        setDataProvenance('new');
+        recordCanvasDebugEvent({ source: 'load', phase: 'new-canvas', status: 'info', designId: 'new' });
+      }
       setLoadedCacheKey(localCacheKey);
       setLoading(false);
     } else {
+      const loadStartedAt = Date.now();
       const anonymousKey = session?.user.id ? getDesignCacheKey(designId, null) : undefined;
       loadCanvasDesign(
         localCacheKey,
@@ -432,6 +454,15 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, onAcce
           if (!current) return;
           if (result.success && result.data) {
             dispatch({ type: 'SET_STATE', payload: result.data });
+            setDataProvenance(result.promotedAnonymousDraft ? 'cache' : 'server');
+            recordCanvasDebugEvent({
+              source: 'load',
+              phase: result.promotedAnonymousDraft ? 'cache-restored' : 'loaded',
+              status: 'ok',
+              designId,
+              durationMs: Date.now() - loadStartedAt,
+              detail: `${result.data.objects.length} nodes · ${result.data.connections.length} edges`,
+            });
             if (result.promotedAnonymousDraft) {
               toast.info(
                 result.data.isOwner === false
@@ -447,10 +478,30 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, onAcce
               }
             }
           } else {
+            recordCanvasDebugEvent({
+              source: 'load',
+              phase: 'error',
+              status: 'error',
+              designId,
+              durationMs: Date.now() - loadStartedAt,
+              detail: result.error || 'Failed to load design',
+            });
             setLoadError(result.error || 'Failed to load design');
           }
         })
-        .catch(() => { if (current) setLoadError('Failed to load design. Sign in if this is a private draft.'); })
+        .catch(() => {
+          if (current) {
+            recordCanvasDebugEvent({
+              source: 'load',
+              phase: 'error',
+              status: 'error',
+              designId,
+              durationMs: Date.now() - loadStartedAt,
+              detail: 'Network/access error loading design',
+            });
+            setLoadError('Failed to load design. Sign in if this is a private draft.');
+          }
+        })
         .finally(() => {
           if (!current) return;
           setLoadedCacheKey(localCacheKey);
@@ -504,7 +555,15 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, onAcce
 
     setSaving(true);
     setSaveSuccess(false);
+    const saveStartedAt = Date.now();
     const id = designId || canvasState.id;
+    recordCanvasDebugEvent({
+      source: 'save',
+      phase: shouldFork ? 'fork-start' : 'start',
+      status: 'info',
+      designId: id || 'new',
+      detail: `${canvasState.objects.length} nodes · ${canvasState.connections.length} edges`,
+    });
     const accessToken = session?.access_token;
     const isCurrentSave = () => canvasIdentity.current === localCacheKey;
     
@@ -564,6 +623,14 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, onAcce
       }
       
       if (!result.success){
+        recordCanvasDebugEvent({
+          source: 'save',
+          phase: 'error',
+          status: 'error',
+          designId: newId || id || 'new',
+          durationMs: Date.now() - saveStartedAt,
+          detail: result.error || 'Save failed',
+        });
         toast.error(result.error || 'Failed to create/save design');
         setSaving(false);
         return;
@@ -621,6 +688,14 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, onAcce
       // Clear localStorage cache after successful save
       if (result.success) {
         clearDesignCache(localCacheKey);
+        setDataProvenance('server');
+        recordCanvasDebugEvent({
+          source: 'save',
+          phase: 'complete',
+          status: 'ok',
+          designId: newId || id || 'new',
+          durationMs: Date.now() - saveStartedAt,
+        });
       }
     } catch (e) {
       if (!isCurrentSave()) return;
@@ -1866,89 +1941,85 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, onAcce
         </div>
 
         {showDebugPanel && (
-          <>
-            <div className="pt-6 border-t border-gray-200 dark:border-neutral-700">
-              <div className="flex items-center justify-between mb-2">
-                <span className="text-xs text-gray-400 dark:text-gray-500">Developer tools (?debug=1)</span>
-                <Layers size={14} className="text-gray-400 dark:text-gray-500" />
-              </div>
-            </div>
-
-            <div className="order-t border-gray-200 dark:border-neutral-700">
-              <h4 className="text-xs font-bold text-gray-500 dark:text-gray-400 mb-3">
-                DEBUG PANEL
-              </h4>
-              <pre className="text-[9px] bg-gray-900 dark:bg-black text-green-400 p-3 rounded-lg overflow-auto max-h-48 font-mono">
-              {(() => {
-                const activeObj = canvasState.objects.find(obj => obj.name === activeName);
-                const canvasDebug = {
-                  objectCount: canvasState.objects.length,
-                  x: Math.round(canvasState.x),
-                  y: Math.round(canvasState.y)
-                };
-                if (!activeObj) {
-                  return JSON.stringify({
-                    canvas: canvasDebug,
-                    activeObject: null,
-                    message: "No object selected"
-                  }, null, 2);
+          <LazyCanvasDebugPanel
+            designId={designId || canvasState.id || null}
+            designName={canvasState.name || 'Untitled Design'}
+            isReadOnlyShowcase={Boolean(isReadOnlyShowcase)}
+            dataProvenance={dataProvenance}
+            objects={canvasState.objects}
+            connections={canvasState.connections}
+            designGroups={canvasState.designGroups}
+            flows={flows}
+            activeFlowId={activeFlowId}
+            activeNodeName={activeName}
+            lineRoutingMode={forceLinePattern ?? 'per-edge'}
+            labelMode={labelMode}
+            camera={{
+              width: stageDimensions.width || 0,
+              height: stageDimensions.height || 0,
+              x: canvasState.x,
+              y: canvasState.y,
+              scale,
+            }}
+            patchJson={patchJson}
+            patchError={patchError}
+            onPatchJsonChange={(value) => {
+              setPatchJson(value);
+              setPatchError('');
+            }}
+            onApplyPatchJson={() => {
+              try {
+                const obj = JSON.parse(patchJson);
+                if (obj.items && Array.isArray(obj.items)) {
+                  const { objects, connections, designGroups } = transformFromBackendSchema(obj);
+                  dispatch({ type: 'SET_STATE', payload: { objects, connections, designGroups } });
+                  setDataProvenance('dirty');
+                  setPatchError('');
+                  recordCanvasDebugEvent({ source: 'canvas', phase: 'patch-applied', status: 'ok', detail: `${objects.length} nodes` });
+                } else if (obj.objects && Array.isArray(obj.objects) && obj.connections && Array.isArray(obj.connections)) {
+                  const designGroups = obj.designGroups || [];
+                  dispatch({ type: 'SET_STATE', payload: { objects: obj.objects, connections: obj.connections, designGroups } });
+                  setDataProvenance('dirty');
+                  setPatchError('');
+                  recordCanvasDebugEvent({ source: 'canvas', phase: 'patch-applied', status: 'ok', detail: `${obj.objects.length} nodes` });
+                } else {
+                  setPatchError('JSON must have "items" (new schema) or "objects" and "connections" (old schema) arrays.');
                 }
-                const debugInfo: any = {
-                  canvas: canvasDebug,
-                  type: activeObj.type,
-                  name: activeObj.name,
-                  position: {
-                    x: Math.round(activeObj.x),
-                    y: Math.round(activeObj.y)
-                  },
-                  dimensions: {
-                    width: Math.round(activeObj.width),
-                    height: Math.round(activeObj.height)
-                  },
-                  zIndex: activeObj.zIndex
-                };
-                return JSON.stringify(debugInfo, null, 2);
-              })()}
-              </pre>
-            </div>
-
-            {/* PATCH CANVAS Panel */}
-            <div>
-              <h4 className="text-xs font-bold text-gray-500 dark:text-gray-400 mb-3">PATCH CANVAS</h4>
-              <textarea
-                id="patch-canvas-json"
-                style={{ color: 'green', backgroundColor: 'rgb(0 0 0 / 1)' }}
-                className="w-full min-h-[80px] max-h-40 p-2 rounded-lg border border-gray-300 dark:border-neutral-600 bg-gray-100 dark:bg-neutral-800 text-xs font-mono mb-2"
-                placeholder="Paste JSON object here..."
-                value={patchJson}
-                onChange={e => { setPatchJson(e.target.value); setPatchError(''); }}
-              />
-              {patchError && (
-                <div className="text-xs text-red-500 mb-2">{patchError}</div>
-              )}
-              <button
-                className="w-full py-2 bg-blue-600 text-white rounded-lg font-bold hover:bg-blue-700 transition-colors"
-                onClick={() => {
-                  try {
-                    const obj = JSON.parse(patchJson);
-                    if (obj.items && Array.isArray(obj.items)) {
-                      const { objects, connections, designGroups } = transformFromBackendSchema(obj);
-                      dispatch({ type: 'SET_STATE', payload: { objects, connections, designGroups } });
-                      setPatchError('');
-                    } else if (obj.objects && Array.isArray(obj.objects) && obj.connections && Array.isArray(obj.connections)) {
-                      const designGroups = obj.designGroups || [];
-                      dispatch({ type: 'SET_STATE', payload: { objects: obj.objects, connections: obj.connections, designGroups } });
-                      setPatchError('');
-                    } else {
-                      setPatchError('JSON must have "items" (new schema) or "objects" and "connections" (old schema) arrays.');
-                    }
-                  } catch (e: any) {
-                    setPatchError('Invalid JSON: ' + (e.message || e));
-                  }
-                }}
-              >Apply</button>
-            </div>
-          </>
+              } catch (e: any) {
+                setPatchError('Invalid JSON: ' + (e.message || e));
+              }
+            }}
+            onSelectFlow={(flowId) => {
+              if (!flowId) {
+                setActiveFlowId(null);
+                recordCanvasDebugEvent({ source: 'canvas', phase: 'flow-select', detail: 'all' });
+                return { activeFlowId: null, matched: true };
+              }
+              const matched = flows.some((f) => f.id === flowId);
+              if (matched) {
+                setActiveFlowId(flowId);
+                recordCanvasDebugEvent({ source: 'canvas', phase: 'flow-select', detail: flowId });
+              }
+              return { activeFlowId: matched ? flowId : activeFlowId, matched };
+            }}
+            onInspectNode={(nodeName) => {
+              if (!nodeName) {
+                setActiveName(null);
+                setInspectedNodeName(null);
+                return { inspectedNodeName: null, matched: true };
+              }
+              const matched = canvasState.objects.some((o) => o.name === nodeName);
+              if (matched) {
+                setActiveName(nodeName);
+                setReviewDrawerTab(null);
+                setFlowDraft(null);
+                setInspectedNodeName(nodeName);
+                recordCanvasDebugEvent({ source: 'canvas', phase: 'inspect-node', detail: nodeName });
+              }
+              return { inspectedNodeName: matched ? nodeName : inspectedNodeName, matched };
+            }}
+            onFitView={resetZoom}
+          />
         )}
         </div>
         {/* Desktop Drag-Resize Divider (attached to right edge of overlay aside so resizing never repaints Konva) */}
