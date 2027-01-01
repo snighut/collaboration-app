@@ -69,8 +69,10 @@ function DesignPageContent() {
             
             <div className="flex items-center gap-2 min-w-0 overflow-hidden">
               <Sparkles size={20} className="text-blue-600 dark:text-blue-400 shrink-0" />
-              {designId === 'new' ? (
-                <span className="text-lg font-bold text-gray-900 dark:text-gray-100">New Creation</span>
+              {!designId || designId === 'new' ? (
+                <span className="text-base font-semibold text-gray-900 dark:text-gray-100 truncate">
+                  Untitled Architecture
+                </span>
               ) : (
                 <>
                   <InlineEditText

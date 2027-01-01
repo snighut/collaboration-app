@@ -23,6 +23,7 @@ interface DraggableObjectProps {
   dimmed?: boolean;
   lintSeverity?: 'error' | 'warning' | 'info';
   outageStatus?: 'killed' | 'impacted' | 'degraded' | 'healthy';
+  isDarkMode?: boolean;
 }
 
 // Component to handle image loading
@@ -56,8 +57,9 @@ const ImageShape: React.FC<{ obj: CanvasObject; active: boolean; isGrayedOut: bo
 };
 
 const DraggableObject: React.FC<DraggableObjectProps> = ({
-  obj, active, isGrayedOut, onSelect, onUpdate, onStartTextEdit, onAnchorDragStart, resetInteraction, onDragStartObject, onDragMoveObject, onDragEndObject, groupDragOffset, stageScale = 1, onOpenInspector, dimmed = false, lintSeverity, outageStatus
+  obj, active, isGrayedOut, onSelect, onUpdate, onStartTextEdit, onAnchorDragStart, resetInteraction, onDragStartObject, onDragMoveObject, onDragEndObject, groupDragOffset, stageScale = 1, onOpenInspector, dimmed = false, lintSeverity, outageStatus, isDarkMode = true
 }) => {
+  const [isNodeHovered, setIsNodeHovered] = useState(false);
   // Cancel hold timer and set drag state on any drag move
   const handleDragMove = (e: any) => {
     e.cancelBubble = true;
@@ -526,38 +528,43 @@ const DraggableObject: React.FC<DraggableObjectProps> = ({
         // This supports the displayName field for UI customization
         const displayText = obj.displayName || obj.content || (isTextBox ? 'Double-click to edit' : componentDef.label);
         
+        const cardFill = isTextBox
+          ? (isDarkMode ? 'rgba(15, 23, 42, 0.85)' : 'rgba(255, 255, 255, 0.94)')
+          : (isDarkMode ? 'rgba(15, 23, 42, 0.94)' : 'rgba(255, 255, 255, 0.96)');
+        const iconScale = (Math.min(displayWidth, displayHeight) * 0.48) / 24;
+
         return (
           <>
-            {/* Background with border - transparent fill */}
+            {/* Crisp opaque card surface so passing edges and adjacent icons never bleed through */}
             <Rect
               x={0}
               y={0}
               width={displayWidth}
               height={displayHeight}
-              fill="transparent"
+              fill={cardFill}
               stroke={obj.borderColor || componentDef.color}
-              strokeWidth={2}
-              cornerRadius={8}
-              shadowEnabled={active}
-              shadowBlur={active ? 12 : 0}
-              shadowOpacity={0.3}
+              strokeWidth={active ? 2.5 : isNodeHovered ? 2.2 : 1.8}
+              cornerRadius={10}
+              shadowEnabled={active || isNodeHovered}
+              shadowBlur={active ? 14 : 8}
+              shadowOpacity={active ? 0.35 : 0.22}
               shadowColor="#000000"
               shadowForStrokeEnabled={false}
               perfectDrawEnabled={false}
-              opacity={isGrayedOut && !active ? 0.4 : 1}
+              opacity={isGrayedOut && !active ? 0.55 : 1}
             />
             
             {/* Show icon only if NOT text-box with content */}
             {!hasCustomContent && (
               <Path
                 x={displayWidth / 2}
-                y={displayHeight / 2}
+                y={displayHeight / 2 - 7}
                 data={componentDef.iconPath}
                 stroke={obj.borderColor || componentDef.color}
                 strokeWidth={2}
                 fill="transparent"
-                scaleX={(displayWidth * 0.6) / 24}
-                scaleY={(displayHeight * 0.6) / 24}
+                scaleX={iconScale}
+                scaleY={iconScale}
                 offsetX={12}
                 offsetY={12}
                 opacity={1}
@@ -570,17 +577,18 @@ const DraggableObject: React.FC<DraggableObjectProps> = ({
             
             {/* Label - show custom content or default label */}
             <KonvaText
-              x={hasCustomContent ? 8 : 4}
-              y={hasCustomContent ? 8 : displayHeight - 18}
-              width={hasCustomContent ? displayWidth - 16 : displayWidth - 8}
+              x={hasCustomContent ? 8 : 5}
+              y={hasCustomContent ? 8 : displayHeight - 20}
+              width={hasCustomContent ? displayWidth - 16 : displayWidth - 10}
               height={hasCustomContent ? displayHeight - 16 : undefined}
               text={displayText}
-              fontSize={hasCustomContent ? (obj.fontSize || 12) : 9}
+              fontSize={hasCustomContent ? (obj.fontSize || 12) : 10}
               fontStyle={hasCustomContent ? (obj.fontStyle || 'normal') : '600'}
-              fill={obj.color || '#000000'}
+              fill={obj.color || (isDarkMode ? '#E2E8F0' : '#0F172A')}
               align={hasCustomContent ? 'left' : 'center'}
               verticalAlign={hasCustomContent ? 'top' : undefined}
-              wrap={hasCustomContent ? 'word' : undefined}
+              wrap={hasCustomContent ? 'word' : 'none'}
+              ellipsis={!hasCustomContent}
             />
             
             {/* Border when active */}
@@ -591,8 +599,9 @@ const DraggableObject: React.FC<DraggableObjectProps> = ({
                 width={displayWidth}
                 height={displayHeight}
                 stroke="#3B82F6"
-                strokeWidth={3}
-                cornerRadius={8}
+                strokeWidth={2.5}
+                cornerRadius={10}
+                listening={false}
               />
             )}
           </>
@@ -619,6 +628,8 @@ const DraggableObject: React.FC<DraggableObjectProps> = ({
       onTouchEnd={handleTouchEnd}
       onDblClick={handleTextDblClick}
       onDblTap={handleTextDblClick}
+      onMouseEnter={() => setIsNodeHovered(true)}
+      onMouseLeave={() => setIsNodeHovered(false)}
     >
       {renderShape()}
 
@@ -750,16 +761,17 @@ const DraggableObject: React.FC<DraggableObjectProps> = ({
         );
       })()}
       
-      {/* Anchor points for connections - show when active */}
-      {active && getAnchorPoints().map((anchor, index) => (
+      {/* Anchor points for connections - show when active or hovered for one-motion wiring */}
+      {(active || isNodeHovered) && getAnchorPoints().map((anchor, index) => (
         <Group key={index}>
           <KonvaCircle
             x={anchor.x}
             y={anchor.y}
-            radius={6}
-            fill="white"
+            radius={active ? 6 : 5}
+            fill={active ? 'white' : 'rgba(255, 255, 255, 0.92)'}
             stroke="#3B82F6"
             strokeWidth={2}
+            hitStrokeWidth={12}
             shadowBlur={4}
             shadowOpacity={0.3}
             draggable={false}

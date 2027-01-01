@@ -4,7 +4,9 @@ import assert from 'node:assert/strict';
 import {
   computeConnectionLabelLayouts,
   computeConnectionSeparation,
+  getCurvedControlGeometry,
   getOrthogonalPoints,
+  polylineToSvgPath,
   sampleConnectionPath,
   wrapConnectionLabel,
 } from '../lib/connectionLabelLayout.ts';
@@ -245,4 +247,18 @@ test('computeConnectionSeparation spreads parallel same-direction edges into sep
     Math.hypot(s0.curveOffset.x - s1.curveOffset.x, s0.curveOffset.y - s1.curveOffset.y) > 40,
     'Expected distinct curve bow vectors for parallel edges',
   );
+});
+
+test('getCurvedControlGeometry prevents backward paperclip kinks on close horizontal nodes and polylineToSvgPath rounds 90-deg bends', () => {
+  // Close horizontal gap (dx=50) with steep vertical drop (dy=180)
+  const geom = getCurvedControlGeometry(200, 100, 250, 280, 'right', 'left');
+  assert.ok(geom.c1.x <= 250, `Expected c1.x <= target x (250), got ${geom.c1.x}`);
+  assert.ok(geom.c2.x >= 200, `Expected c2.x >= source x (200), got ${geom.c2.x}`);
+
+  const rounded = polylineToSvgPath([
+    { x: 0, y: 0 },
+    { x: 100, y: 0 },
+    { x: 100, y: 100 },
+  ]);
+  assert.ok(rounded.includes('Q 100 0'), `Expected quadratic rounded corner at (100, 0), got: ${rounded}`);
 });

@@ -192,6 +192,13 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, onAcce
   const [selectedColor, setSelectedColor] = useState('#4ECDC4');
   const [selectedConnectionType, setSelectedConnectionType] = useState<ConnectionType>(ConnectionType.DEFAULT);
   const [selectedLinePattern, setSelectedLinePattern] = useState<'orthogonal' | 'curved' | 'stepped' | 'straight'>('curved');
+  const [showAllConnectionTypes, setShowAllConnectionTypes] = useState<boolean>(false);
+  const [showExtrasPanel, setShowExtrasPanel] = useState<boolean>(false);
+  const [showDebugPanel, setShowDebugPanel] = useState<boolean>(false);
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    setShowDebugPanel(new URLSearchParams(window.location.search).get('debug') === '1');
+  }, []);
   const [isDraggingObject, setIsDraggingObject] = useState(false);
   const [designGroupsExpanded, setDesignGroupsExpanded] = useState(false);
   const [mobilePanelExpanded, setMobilePanelExpanded] = useState(false);
@@ -663,11 +670,38 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, onAcce
 
   const addObject = (type: AssetType, content: string = '') => {
     const name = Math.random().toString(36).substr(2, 9);
+    // Find the first non-overlapping grid slot so adding multiple components forms a clean row
+    const colStep = 170;
+    const rowStep = 145;
+    const startX = 120;
+    const startY = 140;
+    let slotX = startX;
+    let slotY = startY;
+    for (let slot = 0; slot < 80; slot++) {
+      const candidateX = startX + (slot % 5) * colStep;
+      const candidateY = startY + Math.floor(slot / 5) * rowStep;
+      const collides = canvasState.objects.some((existing) => {
+        if (existing.type === 'line' || existing.type === 'arrow') return false;
+        const ew = existing.width || 112;
+        const eh = existing.height || 92;
+        return (
+          candidateX < existing.x + ew + 24 &&
+          candidateX + 112 + 24 > existing.x &&
+          candidateY < existing.y + eh + 24 &&
+          candidateY + 92 + 24 > existing.y
+        );
+      });
+      if (!collides) {
+        slotX = candidateX;
+        slotY = candidateY;
+        break;
+      }
+    }
     const baseObj = {
       name,
       type,
-      x: 100 + (canvasState.objects.length * 20) % 300,
-      y: 100 + (canvasState.objects.length * 20) % 200,
+      x: slotX,
+      y: slotY,
       content: content || (type === 'text' ? 'New Text Idea' : ''),
       zIndex: canvasState.objects.length + 1,
     };
@@ -740,8 +774,9 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, onAcce
         const componentDef = ARCHITECTURE_COMPONENTS[type as keyof typeof ARCHITECTURE_COMPONENTS];
         newObj = {
           ...baseObj,
-          width: componentDef?.width || 100,
-          height: componentDef?.height || 100,
+          // Uniform crisp card proportions for all standard architecture nodes (keep text-box wide)
+          width: type === 'text-box' ? (componentDef?.width || 180) : 112,
+          height: type === 'text-box' ? (componentDef?.height || 80) : 92,
           color: componentDef?.color || selectedColor,
           // For text-box, start with empty content for user to add text
           // For other components, use the component label
@@ -1753,255 +1788,252 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, onAcce
           </div>
           
           <div className="space-y-2 mt-2">
-            {Object.entries(getConnectionTypesByCategory()).map(([category, types]) => (
-              <div key={category} className="space-y-1">
-                <div className="text-[9px] font-semibold text-gray-400 dark:text-gray-500 uppercase tracking-wider px-1">
-                  {category}
-                </div>
-                <div className="grid grid-cols-[repeat(auto-fill,76px)] gap-1.5">
-                  {types.map((typeDef) => (
-                    <button
-                      key={typeDef.type}
-                      onClick={() => setSelectedConnectionType(typeDef.type)}
-                      className={`w-[76px] h-[52px] flex flex-col items-center justify-center py-1.5 px-1 rounded border transition-colors ${
-                        selectedConnectionType === typeDef.type
-                          ? 'bg-blue-100 dark:bg-blue-900/40 border-blue-500 dark:border-blue-600 text-blue-700 dark:text-blue-400'
-                          : 'bg-white dark:bg-neutral-700 border-gray-200 dark:border-neutral-600 hover:bg-gray-50 dark:hover:bg-neutral-600 text-gray-700 dark:text-gray-300'
-                      }`}
-                      title={typeDef.description}
-                    >
-                      <span 
-                        className="text-base font-mono"
-                        style={{ color: typeDef.defaultStyle.borderColor }}
+            {(() => {
+              const coreTypes: ConnectionType[] = [
+                ConnectionType.SYNCHRONOUS_CALL,
+                ConnectionType.ASYNCHRONOUS_CALL,
+                ConnectionType.EVENT_FLOW,
+                ConnectionType.BIDIRECTIONAL,
+              ];
+              const coreDefs = coreTypes
+                .map((t) => getConnectionTypeDefinition(t))
+                .filter((d): d is NonNullable<typeof d> => Boolean(d));
+              return (
+                <div className="space-y-1.5">
+                  <div className="grid grid-cols-2 gap-1.5">
+                    {coreDefs.map((typeDef) => (
+                      <button
+                        key={typeDef.type}
+                        onClick={() => setSelectedConnectionType(typeDef.type)}
+                        className={`h-[44px] flex items-center justify-center gap-1.5 px-2 rounded-lg border transition-colors ${
+                          selectedConnectionType === typeDef.type
+                            ? 'bg-blue-100 dark:bg-blue-900/40 border-blue-500 dark:border-blue-500 text-blue-700 dark:text-blue-300'
+                            : 'bg-white dark:bg-neutral-700 border-gray-200 dark:border-neutral-600 hover:bg-gray-50 dark:hover:bg-neutral-600 text-gray-700 dark:text-gray-200'
+                        }`}
+                        title={typeDef.description}
                       >
-                        {typeDef.icon}
-                      </span>
-                      <span className="text-[7px] font-semibold text-center leading-tight truncate w-full">
-                        {typeDef.label.toUpperCase()}
-                      </span>
+                        <span
+                          className="text-sm font-mono shrink-0"
+                          style={{ color: typeDef.defaultStyle.borderColor }}
+                        >
+                          {typeDef.icon}
+                        </span>
+                        <span className="text-[10px] font-semibold truncate">
+                          {typeDef.label.replace(' Call', '')}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setShowAllConnectionTypes((prev) => !prev)}
+                    className="w-full py-1 px-2 text-[10px] font-medium text-gray-500 dark:text-gray-400 hover:text-gray-800 dark:hover:text-gray-200 flex items-center justify-between rounded hover:bg-gray-100 dark:hover:bg-neutral-700/60 transition-colors"
+                  >
+                    <span>{showAllConnectionTypes ? 'Hide UML connection types' : 'More UML connection types'}</span>
+                    <span>{showAllConnectionTypes ? '▴' : '▾'}</span>
+                  </button>
+                  {showAllConnectionTypes && (
+                    <div className="space-y-2 pt-1">
+                      {Object.entries(getConnectionTypesByCategory()).map(([category, types]) => (
+                        <div key={category} className="space-y-1">
+                          <div className="text-[9px] font-semibold text-gray-400 dark:text-gray-500 uppercase tracking-wider px-1">
+                            {category}
+                          </div>
+                          <div className="grid grid-cols-[repeat(auto-fill,76px)] gap-1.5">
+                            {types.map((typeDef) => (
+                              <button
+                                key={typeDef.type}
+                                onClick={() => setSelectedConnectionType(typeDef.type)}
+                                className={`w-[76px] h-[52px] flex flex-col items-center justify-center py-1.5 px-1 rounded border transition-colors ${
+                                  selectedConnectionType === typeDef.type
+                                    ? 'bg-blue-100 dark:bg-blue-900/40 border-blue-500 dark:border-blue-600 text-blue-700 dark:text-blue-400'
+                                    : 'bg-white dark:bg-neutral-700 border-gray-200 dark:border-neutral-600 hover:bg-gray-50 dark:hover:bg-neutral-600 text-gray-700 dark:text-gray-300'
+                                }`}
+                                title={typeDef.description}
+                              >
+                                <span
+                                  className="text-base font-mono"
+                                  style={{ color: typeDef.defaultStyle.borderColor }}
+                                >
+                                  {typeDef.icon}
+                                </span>
+                                <span className="text-[7px] font-semibold text-center leading-tight truncate w-full">
+                                  {typeDef.label.toUpperCase()}
+                                </span>
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
+          </div>
+
+          <div className="mt-2 p-1.5 bg-blue-50 dark:bg-blue-900/20 rounded border border-blue-200 dark:border-blue-800">
+            <p className="text-[9px] text-gray-600 dark:text-gray-400 leading-tight">
+              <span className="font-semibold text-blue-600 dark:text-blue-400">{getConnectionTypeDefinition(selectedConnectionType)?.label || 'Default'}</span>
+              {' — '}
+              {getConnectionTypeDefinition(selectedConnectionType)?.description}
+            </p>
+          </div>
+        </div>
+
+        <div className="pt-2 border-t border-gray-200 dark:border-neutral-700">
+          <button
+            type="button"
+            onClick={() => setShowExtrasPanel((prev) => !prev)}
+            className="w-full py-1.5 px-2 text-xs font-semibold text-gray-500 dark:text-gray-400 hover:text-gray-800 dark:hover:text-gray-200 flex items-center justify-between rounded hover:bg-gray-100 dark:hover:bg-neutral-700/60 transition-colors"
+          >
+            <span className="flex items-center gap-2"><Palette size={14} /> SHAPES &amp; COLORS</span>
+            <span>{showExtrasPanel ? '▴' : '▾'}</span>
+          </button>
+          {showExtrasPanel && (
+            <div className="space-y-4 mt-3">
+              <div>
+                <h4 className="text-[10px] font-bold text-gray-500 dark:text-gray-400 mb-2 flex items-center gap-1.5">
+                  <Star size={12} /> ICONS
+                </h4>
+                <div className="flex flex-wrap gap-2">
+                  {SVG_ASSETS.map((svg) => (
+                    <button
+                      key={svg.name}
+                      onClick={() => addObject('svg', svg.path)}
+                      className="w-10 h-10 bg-white dark:bg-neutral-700 border border-gray-200 dark:border-neutral-600 rounded-lg hover:bg-gray-50 dark:hover:bg-neutral-600 flex items-center justify-center transition-colors"
+                      title={svg.name}
+                    >
+                      <svg viewBox="0 0 24 24" className="w-5 h-5 fill-current text-gray-600 dark:text-gray-300">
+                        <path d={svg.path} />
+                      </svg>
                     </button>
                   ))}
                 </div>
               </div>
-            ))}
-          </div>
 
-          <div className="mt-2 p-1.5 bg-blue-50 dark:bg-blue-900/20 rounded border border-blue-200 dark:border-blue-800">
-            <p className="text-[8px] text-gray-600 dark:text-gray-400 leading-tight">
-              <span className="font-semibold text-blue-600 dark:text-blue-400">{getConnectionTypeDefinition(selectedConnectionType)?.label || 'Default'}</span>
-              {' - '}
-              {getConnectionTypeDefinition(selectedConnectionType)?.description}
-            </p>
-          </div>
-          {/* <div className="mt-2 p-3 bg-gradient-to-r from-green-50 to-emerald-50 dark:from-green-900/20 dark:to-emerald-900/20 rounded-lg border-2 border-green-300 dark:border-green-700">
-            <div className="flex items-start gap-2 mb-2">
-              <span className="text-lg">👆</span>
               <div>
-                <p className="text-[10px] font-bold text-green-800 dark:text-green-300 mb-1">HOW TO CREATE CONNECTIONS:</p>
-                <ol className="text-[9px] text-gray-700 dark:text-gray-300 leading-relaxed list-decimal list-inside space-y-1">
-                  <li><strong>Select</strong> a connection type above</li>
-                  <li><strong>Click</strong> any object on canvas to select it</li>
-                  <li><strong>Blue circles</strong> will appear at edges</li>
-                  <li><strong>Click & drag</strong> from a blue circle</li>
-                  <li><strong>Drop</strong> on another object or empty space</li>
-                </ol>
+                <h4 className="text-[10px] font-bold text-gray-500 dark:text-gray-400 mb-2 flex items-center gap-1.5">
+                  <Palette size={12} /> COLORS
+                </h4>
+                <div className="flex flex-wrap gap-2">
+                  {COLORS.map((color) => (
+                    <button
+                      key={color}
+                      onClick={() => {
+                        setSelectedColor(color);
+                        if (activeName) {
+                          const activeObj = canvasState.objects.find(obj => obj.name === activeName);
+                          if (activeObj) {
+                            if (activeObj.type === 'text') {
+                              updateObject(activeName, { backgroundColor: color });
+                            } else if (activeObj.type === 'svg') {
+                              updateObject(activeName, { color });
+                            }
+                          }
+                        }
+                      }}
+                      style={{ backgroundColor: color }}
+                      className={`w-7 h-7 rounded-full border-2 transition-transform ${selectedColor === color ? 'border-gray-800 dark:border-gray-200 scale-110 shadow-md' : 'border-transparent hover:scale-105'}`}
+                    />
+                  ))}
+                </div>
+                <button
+                  onClick={() => addObject('color', selectedColor)}
+                  className="w-full mt-2.5 py-1.5 bg-gray-800 dark:bg-neutral-600 text-white text-[10px] font-bold rounded-lg hover:bg-black dark:hover:bg-neutral-500 transition-colors"
+                >
+                  ADD COLOR BLOCK
+                </button>
               </div>
             </div>
-          </div> */}
+          )}
         </div>
 
-        <div>
-          <h4 className="text-xs font-bold text-gray-500 dark:text-gray-400 mb-3 flex items-center gap-2">
-            <Star size={14} /> ICONS
-          </h4>
-          <div className="flex flex-wrap gap-2">
-            {SVG_ASSETS.map((svg) => (
-              <button 
-                key={svg.name}
-                onClick={() => addObject('svg', svg.path)}
-                className="w-11 h-11 bg-white dark:bg-neutral-700 border border-gray-200 dark:border-neutral-600 rounded-lg hover:bg-gray-50 dark:hover:bg-neutral-600 flex items-center justify-center transition-colors"
-              >
-                <svg viewBox="0 0 24 24" className="w-5 h-5 fill-current text-gray-600 dark:text-gray-300">
-                  <path d={svg.path} />
-                </svg>
-              </button>
-            ))}
-          </div>
-        </div>
+        {showDebugPanel && (
+          <>
+            <div className="pt-6 border-t border-gray-200 dark:border-neutral-700">
+              <div className="flex items-center justify-between mb-2">
+                <span className="text-xs text-gray-400 dark:text-gray-500">Developer tools (?debug=1)</span>
+                <Layers size={14} className="text-gray-400 dark:text-gray-500" />
+              </div>
+            </div>
 
-        <div>
-          <h4 className="text-xs font-bold text-gray-500 dark:text-gray-400 mb-3 flex items-center gap-2">
-            <Palette size={14} /> COLORS
-          </h4>
-          <div className="flex flex-wrap gap-2.5">
-            {COLORS.map((color) => (
-              <button 
-                key={color}
+            <div className="order-t border-gray-200 dark:border-neutral-700">
+              <h4 className="text-xs font-bold text-gray-500 dark:text-gray-400 mb-3">
+                DEBUG PANEL
+              </h4>
+              <pre className="text-[9px] bg-gray-900 dark:bg-black text-green-400 p-3 rounded-lg overflow-auto max-h-48 font-mono">
+              {(() => {
+                const activeObj = canvasState.objects.find(obj => obj.name === activeName);
+                const canvasDebug = {
+                  objectCount: canvasState.objects.length,
+                  x: Math.round(canvasState.x),
+                  y: Math.round(canvasState.y)
+                };
+                if (!activeObj) {
+                  return JSON.stringify({
+                    canvas: canvasDebug,
+                    activeObject: null,
+                    message: "No object selected"
+                  }, null, 2);
+                }
+                const debugInfo: any = {
+                  canvas: canvasDebug,
+                  type: activeObj.type,
+                  name: activeObj.name,
+                  position: {
+                    x: Math.round(activeObj.x),
+                    y: Math.round(activeObj.y)
+                  },
+                  dimensions: {
+                    width: Math.round(activeObj.width),
+                    height: Math.round(activeObj.height)
+                  },
+                  zIndex: activeObj.zIndex
+                };
+                return JSON.stringify(debugInfo, null, 2);
+              })()}
+              </pre>
+            </div>
+
+            {/* PATCH CANVAS Panel */}
+            <div>
+              <h4 className="text-xs font-bold text-gray-500 dark:text-gray-400 mb-3">PATCH CANVAS</h4>
+              <textarea
+                id="patch-canvas-json"
+                style={{ color: 'green', backgroundColor: 'rgb(0 0 0 / 1)' }}
+                className="w-full min-h-[80px] max-h-40 p-2 rounded-lg border border-gray-300 dark:border-neutral-600 bg-gray-100 dark:bg-neutral-800 text-xs font-mono mb-2"
+                placeholder="Paste JSON object here..."
+                value={patchJson}
+                onChange={e => { setPatchJson(e.target.value); setPatchError(''); }}
+              />
+              {patchError && (
+                <div className="text-xs text-red-500 mb-2">{patchError}</div>
+              )}
+              <button
+                className="w-full py-2 bg-blue-600 text-white rounded-lg font-bold hover:bg-blue-700 transition-colors"
                 onClick={() => {
-                  setSelectedColor(color);
-                  // If there's an active object, apply color based on type
-                  if (activeName) {
-                    const activeObj = canvasState.objects.find(obj => obj.name === activeName);
-                    if (activeObj) {
-                      if (activeObj.type === 'text') {
-                        updateObject(activeName, { backgroundColor: color });
-                      } else if (activeObj.type === 'svg') {
-                        updateObject(activeName, { color });
-                      }
+                  try {
+                    const obj = JSON.parse(patchJson);
+                    if (obj.items && Array.isArray(obj.items)) {
+                      const { objects, connections, designGroups } = transformFromBackendSchema(obj);
+                      dispatch({ type: 'SET_STATE', payload: { objects, connections, designGroups } });
+                      setPatchError('');
+                    } else if (obj.objects && Array.isArray(obj.objects) && obj.connections && Array.isArray(obj.connections)) {
+                      const designGroups = obj.designGroups || [];
+                      dispatch({ type: 'SET_STATE', payload: { objects: obj.objects, connections: obj.connections, designGroups } });
+                      setPatchError('');
+                    } else {
+                      setPatchError('JSON must have "items" (new schema) or "objects" and "connections" (old schema) arrays.');
                     }
+                  } catch (e: any) {
+                    setPatchError('Invalid JSON: ' + (e.message || e));
                   }
                 }}
-                style={{ backgroundColor: color }}
-                className={`w-8 h-8 rounded-full border-2 transition-transform ${selectedColor === color ? 'border-gray-800 dark:border-gray-200 scale-110 shadow-md' : 'border-transparent hover:scale-105'}`}
-              />
-            ))}
-          </div>
-          <button 
-            onClick={() => addObject('color', selectedColor)}
-            className="w-full mt-3 py-2 bg-gray-800 dark:bg-neutral-600 text-white text-[10px] font-bold rounded-lg hover:bg-black dark:hover:bg-neutral-500 transition-colors"
-          >
-            ADD COLOR BLOCK
-          </button>
-        </div>
-
-        {/* <div className="pt-6 border-t border-gray-200 dark:border-neutral-700">
-          <div className="bg-gradient-to-r from-blue-50 to-indigo-50 dark:from-blue-900/20 dark:to-indigo-900/20 p-4 rounded-lg border-2 border-blue-300 dark:border-blue-700 shadow-sm">
-            <div className="flex items-center gap-2 mb-2">
-              <span className="text-2xl">🔗</span>
-              <h4 className="text-xs font-bold text-blue-700 dark:text-blue-300">
-                Creating Connections
-              </h4>
+              >Apply</button>
             </div>
-            <div className="space-y-2">
-              <p className="text-[10px] text-gray-700 dark:text-gray-300 leading-relaxed">
-                <strong className="text-blue-600 dark:text-blue-400">Step 1:</strong> Select any object on the canvas
-              </p>
-              <p className="text-[10px] text-gray-700 dark:text-gray-300 leading-relaxed">
-                <strong className="text-blue-600 dark:text-blue-400">Step 2:</strong> Blue circles appear at the object's edges
-              </p>
-              <p className="text-[10px] text-gray-700 dark:text-gray-300 leading-relaxed">
-                <strong className="text-blue-600 dark:text-blue-400">Step 3:</strong> Click & drag from a blue circle to another object
-              </p>
-              <div className="mt-2 pt-2 border-t border-blue-200 dark:border-blue-800">
-                <p className="text-[9px] text-gray-600 dark:text-gray-400 italic">
-                  💡 Tip: Choose a connection type from the panel above before creating the connection!
-                </p>
-              </div>
-            </div>
-          </div>
-        </div> */}
-
-        <div className="pt-6 border-t border-gray-200 dark:border-neutral-700">
-          <div className="flex items-center justify-between mb-2">
-             <span className="text-xs text-gray-400 dark:text-gray-500">Everything below is for development purpose</span>
-             <Layers size={14} className="text-gray-400 dark:text-gray-500" />
-          </div>
-        </div>
-
-        <div className="order-t border-gray-200 dark:border-neutral-700">
-          <h4 className="text-xs font-bold text-gray-500 dark:text-gray-400 mb-3">
-            DEBUG PANEL
-          </h4>
-          <pre className="text-[9px] bg-gray-900 dark:bg-black text-green-400 p-3 rounded-lg overflow-auto max-h-48 font-mono">
-          {(() => {
-            const activeObj = canvasState.objects.find(obj => obj.name === activeName);
-            const canvasDebug = {
-              objectCount: canvasState.objects.length,
-              x: Math.round(canvasState.x),
-              y: Math.round(canvasState.y)
-            };
-            if (!activeObj) {
-              return JSON.stringify({
-                canvas: canvasDebug,
-                activeObject: null,
-                message: "No object selected"
-              }, null, 2);
-            }
-            const debugInfo: any = {
-              canvas: canvasDebug,
-              type: activeObj.type,
-              name: activeObj.name,
-              position: {
-                x: Math.round(activeObj.x),
-                y: Math.round(activeObj.y)
-              },
-              dimensions: {
-                width: Math.round(activeObj.width),
-                height: Math.round(activeObj.height)
-              },
-              zIndex: activeObj.zIndex
-            };
-            if (activeObj.type === 'text') {
-              debugInfo.text = {
-                content: activeObj.content,
-                length: activeObj.content.length,
-                cursorPosition: activeObj.cursorPosition ?? 0,
-                fontSize: activeObj.fontSize || 14,
-                fontStyle: activeObj.fontStyle || 'normal',
-                color: activeObj.color
-              };
-            } else if (activeObj.type === 'image') {
-              debugInfo.image = {
-                url: activeObj.content,
-                dimensions: `${Math.round(activeObj.width)}x${Math.round(activeObj.height)}`
-              };
-            } else if (activeObj.type === 'svg') {
-              debugInfo.svg = {
-                pathLength: activeObj.content.length,
-                color: activeObj.color
-              };
-            } else if (activeObj.type === 'color') {
-              debugInfo.color = {
-                value: activeObj.color,
-                borderColor: activeObj.borderColor,
-                borderWidth: activeObj.borderWidth
-              };
-            }
-            return JSON.stringify(debugInfo, null, 2);
-          })()}
-          </pre>
-        </div>
-
-                {/* PATCH CANVAS Panel */}
-        <div>
-          <h4 className="text-xs font-bold text-gray-500 dark:text-gray-400 mb-3">PATCH CANVAS</h4>
-          <textarea
-            id="patch-canvas-json"
-            style={{ color: 'green', backgroundColor: 'rgb(0 0 0 / 1)' }}
-            className="w-full min-h-[80px] max-h-40 p-2 rounded-lg border border-gray-300 dark:border-neutral-600 bg-gray-100 dark:bg-neutral-800 text-xs font-mono mb-2"
-            placeholder="Paste JSON object here..."
-            value={patchJson}
-            onChange={e => { setPatchJson(e.target.value); setPatchError(''); }}
-          />
-          {patchError && (
-            <div className="text-xs text-red-500 mb-2">{patchError}</div>
-          )}
-          <button
-            className="w-full py-2 bg-blue-600 text-white rounded-lg font-bold hover:bg-blue-700 transition-colors"
-            onClick={() => {
-              try {
-                const obj = JSON.parse(patchJson);
-                
-                // Support both new schema (items) and old schema (objects)
-                if (obj.items && Array.isArray(obj.items)) {
-                  // New schema format - transform it
-                  const { objects, connections, designGroups } = transformFromBackendSchema(obj);
-                  dispatch({ type: 'SET_STATE', payload: { objects, connections, designGroups } });
-                  setPatchError('');
-                } else if (obj.objects && Array.isArray(obj.objects) && obj.connections && Array.isArray(obj.connections)) {
-                  // Old schema format
-                  const designGroups = obj.designGroups || [];
-                  dispatch({ type: 'SET_STATE', payload: { objects: obj.objects, connections: obj.connections, designGroups } });
-                  setPatchError('');
-                } else {
-                  setPatchError('JSON must have "items" (new schema) or "objects" and "connections" (old schema) arrays.');
-                }
-              } catch (e: any) {
-                setPatchError('Invalid JSON: ' + (e.message || e));
-              }
-            }}
-          >Apply</button>
-        </div>
+          </>
+        )}
         </div>
         {/* Desktop Drag-Resize Divider (attached to right edge of overlay aside so resizing never repaints Konva) */}
         {!desktopPanelCollapsed && (
@@ -2665,6 +2697,7 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, onAcce
                 isGrayedOut={isOverlappedByHigher(obj.name, obj)}
                 dimmed={Boolean(flowNodeSet && !flowNodeSet.has(obj.name))}
                 outageStatus={outageSim?.statuses[obj.name]}
+                isDarkMode={isDarkMode}
                 onSelect={() => {
                   if (flowDraft && isArchNode(obj)) {
                     setFlowDraft((prev) => {
