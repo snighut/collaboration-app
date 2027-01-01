@@ -15,6 +15,7 @@ Server routes proxy to three backend services via `DESIGN_SERVICE_URL` (port `30
 
 - Preserve component mechanisms, context, and connection metadata through canvas load/save (`lib/schemaTransform.ts`, `lib/designCanvasLoad.ts`) — coordinate schema changes with `design-service` and `llm-service`.
 - Preserve truthful SSE chat and generation lifecycle events (`retrieving -> sending -> waiting -> responding`, sources, `[DONE]`) in `lib/chatStream.ts` and `lib/designGeneration.ts`.
+- **Non-deterministic quality gate:** Whenever making significant changes to design-generation prompts, RAG retrieval, inference models, or generation flows, evaluate across multiple benchmark domains and log before/after versions, outcomes, critical checks, and independent rubric scores in `docs/DESIGN_GENERATION_EVALS.md` so changes demonstrably improve quality instead of regressing.
 - Auth uses hosted Supabase (`NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`). Never pass a Supabase service-role or secret key into public frontend build args.
 
 ## Commands and verification
