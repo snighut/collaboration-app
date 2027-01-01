@@ -291,3 +291,46 @@ test('custom ADR CRUD and derived ADR dismissal work cleanly', () => {
   adrs = extractArchitectureADRs(objects, connections, ctx);
   assert.equal(adrs.some((a) => a.nodeName === 'vllm'), false);
 });
+
+test('extractCanvasFlows uses exact ordered blueprint criticalFlows without cross-flow or telemetry bleeding', () => {
+  const objects = [
+    { name: 'Client', type: 'web-app', x: 0, y: 100, width: 100, height: 80, zIndex: 1 },
+    { name: 'APIGateway', type: 'api-gateway', x: 200, y: 100, width: 100, height: 80, zIndex: 2 },
+    { name: 'AssetService', type: 'microservice', x: 400, y: 0, width: 100, height: 80, zIndex: 3 },
+    { name: 'DocumentService', type: 'microservice', x: 400, y: 200, width: 100, height: 80, zIndex: 4 },
+    { name: 'AssetStorage', type: 'storage', x: 650, y: 0, width: 100, height: 80, zIndex: 5 },
+    { name: 'Monitor', type: 'monitor', x: 200, y: 320, width: 100, height: 80, zIndex: 6 },
+  ];
+  const connections = [
+    { name: 'PUT /documents/{id}', from: 'Client', to: 'APIGateway', fromPoint: 'right', toPoint: 'left' },
+    { name: 'POST /assets/upload-session', from: 'Client', to: 'APIGateway', fromPoint: 'right', toPoint: 'left' },
+    { name: 'Create scoped multipart session', from: 'APIGateway', to: 'AssetService', fromPoint: 'right', toPoint: 'left' },
+    { name: 'Upload multipart chunks via signed URL', from: 'Client', to: 'AssetStorage', fromPoint: 'right', toPoint: 'left' },
+    { name: 'Emit latency metrics', from: 'APIGateway', to: 'Monitor', fromPoint: 'bottom', toPoint: 'top' },
+  ];
+  const designContext = {
+    architectureBlueprint: {
+      criticalFlows: [
+        {
+          name: 'Resumable Asset Upload',
+          invariant: 'Uploaded parts are checksummed before commit',
+          recovery: 'Retry missing parts by manifest',
+          steps: [
+            { from: 'Client', to: 'APIGateway', action: 'POST /assets/upload-session' },
+            { from: 'APIGateway', to: 'AssetService', action: 'Create scoped multipart session' },
+            { from: 'Client', to: 'AssetStorage', action: 'Upload multipart chunks via signed URL' },
+          ],
+        },
+      ],
+    },
+  };
+
+  const flows = extractCanvasFlows(objects, connections, designContext);
+  assert.equal(flows.length, 1);
+  assert.equal(flows[0].name, 'Resumable Asset Upload');
+  // Must select exact index 1 (POST /assets/upload-session), NOT index 0 (PUT /documents/{id}) or index 4 (Monitor)
+  assert.deepEqual(flows[0].connectionIndices, [1, 2, 3]);
+  assert.deepEqual(flows[0].stepMap, { 1: 1, 2: 2, 3: 3 });
+  assert.equal(flows[0].nodeNames.includes('Monitor'), false);
+  assert.equal(flows[0].nodeNames.includes('DocumentService'), false);
+});

@@ -28,8 +28,8 @@ export default function ProfileSignInMenu() {
   if (user) {
     return (
       <div className="relative flex items-center gap-4">
-        <div className="flex items-center gap-2">
-          <span className="text-sm text-gray-600 dark:text-gray-300">DARK MODE</span>
+        <div className="flex items-center gap-2 shrink-0">
+          <span className="text-xs font-medium text-gray-600 dark:text-gray-300 whitespace-nowrap">DARK MODE</span>
           <ThemeToggleButton />
         </div>
         <button
@@ -78,8 +78,8 @@ export default function ProfileSignInMenu() {
 
   return (
     <div className="relative flex items-center gap-4">
-      <div className="flex items-center gap-2">
-        <span className="text-sm text-gray-600 dark:text-gray-300">DARK MODE</span>
+      <div className="flex items-center gap-2 shrink-0">
+        <span className="text-xs font-medium text-gray-600 dark:text-gray-300 whitespace-nowrap">DARK MODE</span>
         <ThemeToggleButton />
       </div>
       <button

@@ -262,3 +262,17 @@ test('getCurvedControlGeometry prevents backward paperclip kinks on close horizo
   ]);
   assert.ok(rounded.includes('Q 100 0'), `Expected quadratic rounded corner at (100, 0), got: ${rounded}`);
 });
+
+test('getOrthogonalPoints detours long-span horizontal edges around intervening obstacle boxes', () => {
+  const obstacles = [
+    { x1: 260, y1: 140, x2: 400, y2: 260 },
+  ];
+  const pts = getOrthogonalPoints(100, 200, 600, 200, 'right', 'left', 0, obstacles);
+  // Path must detour outside [140, 260] so it does not slice through the blocking box
+  assert.ok(pts.length >= 6, `Expected detoured 6-point corridor, got ${pts.length} points`);
+  const midCorridorY = pts[2].y;
+  assert.ok(
+    midCorridorY < 140 || midCorridorY > 260,
+    `Expected detour corridor outside [140..260], got y=${midCorridorY}`,
+  );
+});

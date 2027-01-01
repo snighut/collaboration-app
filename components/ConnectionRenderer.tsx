@@ -12,6 +12,7 @@ import {
   type ConnectionLayoutInput,
   type ConnectionPairInput,
   type Point,
+  type RectBox,
 } from '../lib/connectionLabelLayout';
 
 interface ConnectionRendererProps {
@@ -435,9 +436,10 @@ const getOrthogonalPath = (
   y2: number,
   fromPoint: string,
   toPoint: string,
-  railOffset: number = 0
+  railOffset: number = 0,
+  obstacles: RectBox[] = []
 ): string => {
-  return polylineToSvgPath(getOrthogonalPoints(x1, y1, x2, y2, fromPoint, toPoint, railOffset));
+  return polylineToSvgPath(getOrthogonalPoints(x1, y1, x2, y2, fromPoint, toPoint, railOffset, obstacles));
 };
 
 /**
@@ -507,8 +509,28 @@ const ConnectionRenderer: React.FC<ConnectionRendererProps> = ({
     }));
     const separationMap = computeConnectionSeparation(pairInputs);
 
+    const allNodeObstacleBoxes = objects
+      .filter((o) => o.type !== 'line' && o.type !== 'arrow')
+      .map((o) => {
+        const dx = groupDragState && groupDragState.objectNames.includes(o.name) ? groupDragState.offsetX : 0;
+        const dy = groupDragState && groupDragState.objectNames.includes(o.name) ? groupDragState.offsetY : 0;
+        const pad = 10;
+        return {
+          name: o.name,
+          box: {
+            x1: o.x + dx - pad,
+            y1: o.y + dy - pad,
+            x2: o.x + dx + o.width + pad,
+            y2: o.y + dy + o.height + pad,
+          } as RectBox,
+        };
+      });
+
     const geomList = preResolved.map(({ conn, index, fromName, toName, toObj, resolvedAnchors }) => {
       const separation = separationMap.get(index)!;
+      const obstacles = allNodeObstacleBoxes
+        .filter((entry) => entry.name !== fromName && entry.name !== toName)
+        .map((entry) => entry.box);
       const connectionType = (conn.connectionType as ConnectionType) || ConnectionType.DEFAULT;
       const typeDefinition = getConnectionTypeDefinition(connectionType);
       const defaultStyle = typeDefinition?.defaultStyle || getDefaultStyleForType(ConnectionType.DEFAULT);
@@ -560,6 +582,7 @@ const ConnectionRenderer: React.FC<ConnectionRendererProps> = ({
         angle,
         stepNum,
         separation,
+        obstacles,
       };
     });
 
@@ -580,6 +603,7 @@ const ConnectionRenderer: React.FC<ConnectionRendererProps> = ({
       curveOffset: g.separation.curveOffset,
       railOffset: g.separation.railOffset,
       preferredT: g.separation.preferredT,
+      obstacles: g.obstacles,
     }));
 
     const labelLayouts = computeConnectionLabelLayouts(layoutInputs, objects, designGroups);
@@ -659,6 +683,7 @@ const ConnectionRenderer: React.FC<ConnectionRendererProps> = ({
       showLabel,
       labelLayout,
       separation,
+      obstacles,
     } = prepared;
 
         // Calculate path data based on line pattern (used for highlight and hit area)
@@ -687,7 +712,8 @@ const ConnectionRenderer: React.FC<ConnectionRendererProps> = ({
             toPos.y,
             resolvedAnchors.fromPoint,
             resolvedAnchors.toPoint,
-            separation.railOffset
+            separation.railOffset,
+            obstacles
           );
         };
 

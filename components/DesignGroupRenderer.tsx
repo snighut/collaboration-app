@@ -330,28 +330,30 @@ const DesignGroupRenderer: React.FC<DesignGroupRendererProps> = ({
               );
             })()}
 
-            {/* Optional description tooltip area */}
+            {/* Optional description tooltip area (rendered cleanly below group box so it never crowds inner nodes) */}
             {group.description && isActive && (
-              <>
+              <Group listening={false}>
                 <Rect
-                  x={10}
-                  y={displayHeight - 30}
-                  width={Math.min(displayWidth - 20, 200)}
-                  height={25}
-                  fill={borderColor}
-                  cornerRadius={4}
-                  opacity={0.8}
+                  x={0}
+                  y={displayHeight + 6}
+                  width={Math.min(Math.max(displayWidth, 180), 260)}
+                  height={22}
+                  fill="rgba(15, 23, 42, 0.92)"
+                  stroke={borderColor}
+                  strokeWidth={1}
+                  cornerRadius={5}
                 />
                 <KonvaText
-                  x={16}
-                  y={displayHeight - 26}
+                  x={8}
+                  y={displayHeight + 11}
                   text={group.description}
-                  fontSize={10}
-                  fill="white"
-                  width={Math.min(displayWidth - 32, 188)}
+                  fontSize={9.5}
+                  fill="#E2E8F0"
+                  width={Math.min(Math.max(displayWidth, 180), 260) - 16}
                   ellipsis={true}
+                  wrap="none"
                 />
-              </>
+              </Group>
             )}
             
             {/* Resize handle - only visible when group is active/selected */}

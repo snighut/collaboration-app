@@ -124,18 +124,132 @@ export function isArchNode(obj: CanvasObject): boolean {
   return !NON_ARCH_TYPES.has(obj.type);
 }
 
+interface BlueprintCriticalFlowStep {
+  from?: string;
+  to?: string;
+  action?: string;
+}
+
+interface BlueprintCriticalFlow {
+  name?: string;
+  invariant?: string;
+  enforcement?: string;
+  recovery?: string;
+  steps?: BlueprintCriticalFlowStep[];
+}
+
+function normalizeFlowText(value: string): string {
+  return value.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+}
+
+function actionMatchScore(stepAction: string, connLabel: string): number {
+  const a = normalizeFlowText(stepAction);
+  const b = normalizeFlowText(connLabel);
+  if (!a || !b) return 0;
+  if (a === b) return 1;
+  if (b.includes(a) || a.includes(b)) return 0.9;
+  const aTokens = new Set(a.split(' ').filter((t) => t.length > 2));
+  const bTokens = new Set(b.split(' ').filter((t) => t.length > 2));
+  if (aTokens.size === 0 || bTokens.size === 0) return 0;
+  let overlap = 0;
+  for (const t of aTokens) {
+    if (bTokens.has(t)) overlap++;
+  }
+  return overlap / Math.max(aTokens.size, bTokens.size);
+}
+
 /**
- * Extracts interactive flows from persisted `flowContracts` on canvas items,
+ * Extracts interactive flows from `designContext.architectureBlueprint.criticalFlows`
+ * (exact ordered steps), merging any manually created `flowContracts` on canvas items,
  * or synthesizes clean walkthrough paths from graph topology if none are stored.
  */
 export function extractCanvasFlows(
   objects: CanvasObject[],
   connections: Connection[],
+  designContext?: Record<string, unknown>,
 ): ArchitectureFlow[] {
   const archNodes = objects.filter(isArchNode);
   if (archNodes.length === 0) return [];
 
   const nodeByName = new Map(archNodes.map((n) => [n.name, n]));
+  const nodeByLower = new Map(archNodes.map((n) => [n.name.toLowerCase(), n]));
+
+  const flows: ArchitectureFlow[] = [];
+  const seenFlowNames = new Set<string>();
+  let seq = 0;
+
+  // 1. Prefer exact ordered steps from persisted architectureBlueprint.criticalFlows
+  const bp = designContext?.architectureBlueprint as
+    | { criticalFlows?: BlueprintCriticalFlow[] }
+    | undefined;
+  const blueprintFlows = Array.isArray(bp?.criticalFlows) ? bp.criticalFlows : [];
+
+  for (const bf of blueprintFlows) {
+    const flowName = typeof bf?.name === 'string' ? bf.name.trim() : '';
+    const steps = Array.isArray(bf?.steps) ? bf.steps : [];
+    if (!flowName || steps.length === 0) continue;
+
+    const orderedIndices: number[] = [];
+    const stepMap: Record<number, number> = {};
+    const nodeNames = new Set<string>();
+    const usedInFlow = new Set<number>();
+
+    for (const step of steps) {
+      const rawFrom = typeof step?.from === 'string' ? step.from.trim() : '';
+      const rawTo = typeof step?.to === 'string' ? step.to.trim() : '';
+      const rawAction = typeof step?.action === 'string' ? step.action.trim() : '';
+      if (!rawFrom || !rawTo || rawFrom.toLowerCase() === rawTo.toLowerCase()) continue;
+
+      const fromLower = rawFrom.toLowerCase();
+      const toLower = rawTo.toLowerCase();
+      const candidates: Array<{ idx: number; score: number }> = [];
+      connections.forEach((conn, idx) => {
+        const { from, to } = getConnectionEndpoints(conn);
+        if (from.toLowerCase() === fromLower && to.toLowerCase() === toLower) {
+          const score = actionMatchScore(rawAction, conn.name || '');
+          candidates.push({ idx, score });
+        }
+      });
+
+      if (candidates.length === 0) continue;
+      // Pick highest-scoring unused match on (from, to); if only 1 edge exists on (from, to), allow it cleanly
+      candidates.sort((a, b) => {
+        const aUsed = usedInFlow.has(a.idx) ? 1 : 0;
+        const bUsed = usedInFlow.has(b.idx) ? 1 : 0;
+        if (aUsed !== bUsed) return aUsed - bUsed;
+        return b.score - a.score;
+      });
+      const best = candidates[0];
+      if (!best) continue;
+      if (candidates.length > 1 && best.score < 0.25 && usedInFlow.has(best.idx)) continue;
+
+      const { from, to } = getConnectionEndpoints(connections[best.idx]);
+      if (nodeByLower.has(from.toLowerCase())) nodeNames.add(nodeByLower.get(from.toLowerCase())!.name);
+      if (nodeByLower.has(to.toLowerCase())) nodeNames.add(nodeByLower.get(to.toLowerCase())!.name);
+
+      if (!usedInFlow.has(best.idx)) {
+        usedInFlow.add(best.idx);
+        orderedIndices.push(best.idx);
+        stepMap[best.idx] = orderedIndices.length;
+      }
+    }
+
+    if (orderedIndices.length > 0) {
+      seenFlowNames.add(flowName.toLowerCase());
+      flows.push({
+        id: `flow-${++seq}`,
+        name: flowName,
+        nodeNames: Array.from(nodeNames),
+        connectionIndices: orderedIndices,
+        stepMap,
+        invariant: typeof bf.invariant === 'string' ? bf.invariant : undefined,
+        enforcement: typeof bf.enforcement === 'string' ? bf.enforcement : undefined,
+        recovery: typeof bf.recovery === 'string' ? bf.recovery : undefined,
+      });
+    }
+  }
+
+  // 2. Also collect flowContracts (for manually created flows or designs without blueprint steps)
   const flowMap = new Map<
     string,
     {
@@ -151,7 +265,7 @@ export function extractCanvasFlows(
     const details = extractNodeDetails(obj, connections);
     for (const contract of details.flowContracts) {
       const key = contract.name.trim().toLowerCase();
-      if (!key) continue;
+      if (!key || seenFlowNames.has(key)) continue;
       let entry = flowMap.get(key);
       if (!entry) {
         entry = { name: contract.name.trim(), nodes: new Set<string>() };
@@ -217,13 +331,13 @@ export function extractCanvasFlows(
     return { orderedIndices, stepMap };
   };
 
-  const flows: ArchitectureFlow[] = [];
-  let seq = 0;
-
   for (const [, entry] of flowMap.entries()) {
+    const isTelemetryFlow = /telemetry|monitor|observability|metric|alert/i.test(entry.name);
     const connIndices: number[] = [];
     connections.forEach((conn, idx) => {
       const { from, to } = getConnectionEndpoints(conn);
+      const toNode = nodeByName.get(to);
+      if (!isTelemetryFlow && toNode?.type === 'monitor') return;
       if (entry.nodes.has(from) && entry.nodes.has(to)) {
         connIndices.push(idx);
       }
@@ -232,6 +346,8 @@ export function extractCanvasFlows(
     if (connIndices.length === 0 && entry.nodes.size > 0) {
       connections.forEach((conn, idx) => {
         const { from, to } = getConnectionEndpoints(conn);
+        const toNode = nodeByName.get(to);
+        if (!isTelemetryFlow && toNode?.type === 'monitor') return;
         if (entry.nodes.has(from) || entry.nodes.has(to)) {
           connIndices.push(idx);
           if (nodeByName.has(from)) entry.nodes.add(from);
@@ -825,7 +941,7 @@ export function exportToMarkdownRFC(
 ): string {
   const archNodes = objects.filter(isArchNode);
   const adrs = extractArchitectureADRs(objects, connections, designContext);
-  const flows = extractCanvasFlows(objects, connections);
+  const flows = extractCanvasFlows(objects, connections, designContext);
   const mermaid = exportToMermaid(objects, connections, designGroups);
 
   const sections: string[] = [

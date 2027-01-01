@@ -58,6 +58,7 @@ export interface ConnectionLayoutInput {
   curveOffset?: Point;
   railOffset?: number;
   preferredT?: number;
+  obstacles?: RectBox[];
 }
 
 export interface ConnectionLabelLayout {
@@ -369,9 +370,35 @@ export function computeConnectionSeparation(
   return result;
 }
 
+function segmentIntersectsBox(a: Point, b: Point, box: RectBox): boolean {
+  const minX = Math.min(a.x, b.x);
+  const maxX = Math.max(a.x, b.x);
+  const minY = Math.min(a.y, b.y);
+  const maxY = Math.max(a.y, b.y);
+  if (maxX <= box.x1 || minX >= box.x2 || maxY <= box.y1 || minY >= box.y2) {
+    return false;
+  }
+  // Axis-aligned segments (orthogonal polylines)
+  if (Math.abs(a.x - b.x) < 1e-3 || Math.abs(a.y - b.y) < 1e-3) {
+    return true;
+  }
+  return true;
+}
+
+function polylineHitsObstacles(points: Point[], obstacles: RectBox[]): boolean {
+  if (obstacles.length === 0 || points.length < 2) return false;
+  for (let i = 0; i < points.length - 1; i++) {
+    for (const box of obstacles) {
+      if (segmentIntersectsBox(points[i], points[i + 1], box)) return true;
+    }
+  }
+  return false;
+}
+
 /**
  * Compute the polyline vertices for an orthogonal connection path.
  * Shared by both SVG path rendering and label placement so labels always sit on the true path.
+ * When `obstacles` are provided, long-span edges automatically detour cleanly around blocking nodes.
  */
 export function getOrthogonalPoints(
   x1: number,
@@ -381,6 +408,7 @@ export function getOrthogonalPoints(
   fromPoint: string,
   toPoint: string,
   railOffset: number = 0,
+  obstacles: RectBox[] = [],
 ): Point[] {
   const dx = x2 - x1;
   const dy = y2 - y1;
@@ -451,12 +479,64 @@ export function getOrthogonalPoints(
       }
       const clampedShift = Math.max(-Math.abs(dx) * 0.28, Math.min(Math.abs(dx) * 0.28, railOffset));
       const midX = x1 + dx / 2 + clampedShift;
-      return [
+      const defaultPath: Point[] = [
         { x: x1, y: y1 },
         { x: midX, y: y1 },
         { x: midX, y: y2 },
         { x: x2, y: y2 },
       ];
+
+      // Obstacle-avoiding corridor routing when long-span horizontal edges pierce intermediate boxes
+      if (obstacles.length > 0 && Math.abs(dx) > 90 && polylineHitsObstacles(defaultPath, obstacles)) {
+        const exitX = x1 + (fromGoingRight ? Math.min(minSegment, Math.abs(dx) * 0.25) : -Math.min(minSegment, Math.abs(dx) * 0.25));
+        const entryX = x2 + (toGoingRight ? Math.min(minSegment, Math.abs(dx) * 0.25) : -Math.min(minSegment, Math.abs(dx) * 0.25));
+        const spanMinX = Math.min(exitX, entryX);
+        const spanMaxX = Math.max(exitX, entryX);
+        const spanObstacles = obstacles.filter((b) => b.x2 > spanMinX && b.x1 < spanMaxX);
+        if (spanObstacles.length > 0) {
+          const candidateYs: number[] = [];
+          const minTop = Math.min(...spanObstacles.map((b) => b.y1));
+          const maxBottom = Math.max(...spanObstacles.map((b) => b.y2));
+          const lanePad = Math.abs(railOffset) * 0.6;
+          candidateYs.push(minTop - 22 - lanePad, maxBottom + 22 + lanePad);
+          // Also check open horizontal channels between vertically stacked obstacles
+          const sortedByY = [...spanObstacles].sort((a, b) => a.y1 - b.y1);
+          for (let i = 0; i < sortedByY.length - 1; i++) {
+            const gapTop = sortedByY[i].y2;
+            const gapBot = sortedByY[i + 1].y1;
+            if (gapBot - gapTop >= 26) {
+              candidateYs.push((gapTop + gapBot) / 2);
+            }
+          }
+          // Also try passing just above/below each individual blocking obstacle
+          for (const b of spanObstacles) {
+            candidateYs.push(b.y1 - 18, b.y2 + 18);
+          }
+
+          let bestPath: Point[] | null = null;
+          let bestCost = Number.POSITIVE_INFINITY;
+          for (const routeY of candidateYs) {
+            const candidate: Point[] = [
+              { x: x1, y: y1 },
+              { x: exitX, y: y1 },
+              { x: exitX, y: routeY },
+              { x: entryX, y: routeY },
+              { x: entryX, y: y2 },
+              { x: x2, y: y2 },
+            ];
+            if (!polylineHitsObstacles(candidate, obstacles)) {
+              const cost = Math.abs(routeY - y1) + Math.abs(routeY - y2);
+              if (cost < bestCost) {
+                bestCost = cost;
+                bestPath = candidate;
+              }
+            }
+          }
+          if (bestPath) return bestPath;
+        }
+      }
+
+      return defaultPath;
     }
     const offset = Math.max(minSegment, Math.abs(dy) / 2 + 20) + Math.abs(railOffset);
     const shouldGoAbove = dy <= 0;
@@ -736,6 +816,7 @@ export function sampleConnectionPath(
   t: number,
   curveOffset?: Point,
   railOffset?: number,
+  obstacles?: RectBox[],
 ): { point: Point; tangent: Point } {
   if (linePattern === 'curved') {
     const geom = getCurvedControlGeometry(
@@ -773,6 +854,7 @@ export function sampleConnectionPath(
       fromPoint,
       toPoint,
       railOffset,
+      obstacles,
     ),
     t,
   );
@@ -891,6 +973,7 @@ export function computeConnectionLabelLayouts(
       baseT,
       item.curveOffset,
       item.railOffset,
+      item.obstacles,
     ).point;
     let bestT = baseT;
 
@@ -905,6 +988,7 @@ export function computeConnectionLabelLayouts(
           t,
           item.curveOffset,
           item.railOffset,
+          item.obstacles,
         );
         const perpX = -tangent.y;
         const perpY = tangent.x;
