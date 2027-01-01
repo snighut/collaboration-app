@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 
 import {
   computeConnectionLabelLayouts,
+  computeConnectionSeparation,
+  getOrthogonalPoints,
   sampleConnectionPath,
   wrapConnectionLabel,
 } from '../lib/connectionLabelLayout.ts';
@@ -123,4 +125,124 @@ test('canvasReducer UPDATE_CONNECTION supports index-based renames and empty/dup
   assert.equal(afterReverse.connections[1].from, 'C');
   assert.equal(afterReverse.connections[1].to, 'B');
   assert.equal(afterReverse.connections[1].name, 'gRPC query');
+});
+
+test('computeConnectionSeparation bows bidirectional A <-> B loops into distinct top/bottom arcs with spread ports', () => {
+  const sep = computeConnectionSeparation([
+    {
+      index: 0,
+      fromName: 'Client',
+      toName: 'MatchServer',
+      fromPoint: 'right',
+      toPoint: 'left',
+      fromCenter: { x: 100, y: 200 },
+      toCenter: { x: 400, y: 200 },
+      fromSize: { width: 100, height: 80 },
+      toSize: { width: 100, height: 80 },
+    },
+    {
+      index: 1,
+      fromName: 'MatchServer',
+      toName: 'Client',
+      fromPoint: 'left',
+      toPoint: 'right',
+      fromCenter: { x: 400, y: 200 },
+      toCenter: { x: 100, y: 200 },
+      fromSize: { width: 100, height: 80 },
+      toSize: { width: 100, height: 80 },
+    },
+  ]);
+
+  const s0 = sep.get(0);
+  const s1 = sep.get(1);
+  assert.ok(s0 && s1);
+  assert.equal(s0.isBidirectionalLoop, true);
+  assert.equal(s1.isBidirectionalLoop, true);
+  // Opposite vertical bowing in world coordinates (one above, one below)
+  assert.ok(s0.curveOffset.y < -25, `Expected top arc curveOffset.y < -25, got ${s0.curveOffset.y}`);
+  assert.ok(s1.curveOffset.y > 25, `Expected bottom arc curveOffset.y > 25, got ${s1.curveOffset.y}`);
+  // Ports spread top-to-top and bottom-to-bottom without crossing
+  assert.ok(s0.fromPortOffset.y < 0 && s0.toPortOffset.y < 0);
+  assert.ok(s1.fromPortOffset.y > 0 && s1.toPortOffset.y > 0);
+
+  // Sampled midpoints on the bowed curves must be clearly separated
+  const p0 = sampleConnectionPath(
+    'curved',
+    { x: 150, y: 200 + s0.fromPortOffset.y },
+    { x: 350, y: 200 + s0.toPortOffset.y },
+    'right',
+    'left',
+    0.5,
+    s0.curveOffset,
+  ).point;
+  const p1 = sampleConnectionPath(
+    'curved',
+    { x: 350, y: 200 + s1.fromPortOffset.y },
+    { x: 150, y: 200 + s1.toPortOffset.y },
+    'left',
+    'right',
+    0.5,
+    s1.curveOffset,
+  ).point;
+  assert.ok(p1.y - p0.y > 50, `Expected >50px loop arc separation, got ${(p1.y - p0.y).toFixed(1)}px`);
+
+  // Orthogonal mode also splits tight horizontal loops onto distinct upper/lower rails
+  const o0 = getOrthogonalPoints(
+    150,
+    200 + s0.fromPortOffset.y,
+    350,
+    200 + s0.toPortOffset.y,
+    'right',
+    'left',
+    s0.railOffset,
+  );
+  const o1 = getOrthogonalPoints(
+    350,
+    200 + s1.fromPortOffset.y,
+    150,
+    200 + s1.toPortOffset.y,
+    'left',
+    'right',
+    s1.railOffset,
+  );
+  assert.ok(o0.some((pt) => pt.y < 185), 'Expected upper orthogonal rail for forward edge');
+  assert.ok(o1.some((pt) => pt.y > 215), 'Expected lower orthogonal rail for return edge');
+});
+
+test('computeConnectionSeparation spreads parallel same-direction edges into separate ports and lanes', () => {
+  const sep = computeConnectionSeparation([
+    {
+      index: 0,
+      fromName: 'APIGateway',
+      toName: 'LedgerService',
+      fromPoint: 'right',
+      toPoint: 'left',
+      fromCenter: { x: 200, y: 200 },
+      toCenter: { x: 500, y: 320 },
+      fromSize: { width: 100, height: 80 },
+      toSize: { width: 100, height: 80 },
+    },
+    {
+      index: 1,
+      fromName: 'APIGateway',
+      toName: 'LedgerService',
+      fromPoint: 'right',
+      toPoint: 'left',
+      fromCenter: { x: 200, y: 200 },
+      toCenter: { x: 500, y: 320 },
+      fromSize: { width: 100, height: 80 },
+      toSize: { width: 100, height: 80 },
+    },
+  ]);
+
+  const s0 = sep.get(0);
+  const s1 = sep.get(1);
+  assert.ok(s0 && s1);
+  assert.equal(s0.isBidirectionalLoop, false);
+  assert.notEqual(s0.fromPortOffset.y, s1.fromPortOffset.y);
+  assert.notEqual(s0.toPortOffset.y, s1.toPortOffset.y);
+  assert.ok(
+    Math.hypot(s0.curveOffset.x - s1.curveOffset.x, s0.curveOffset.y - s1.curveOffset.y) > 40,
+    'Expected distinct curve bow vectors for parallel edges',
+  );
 });

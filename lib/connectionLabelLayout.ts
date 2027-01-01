@@ -19,6 +19,29 @@ export interface WrappedLabel {
   height: number;
 }
 
+export interface ConnectionPairInput {
+  index: number;
+  fromName: string;
+  toName: string;
+  fromPoint: string;
+  toPoint: string;
+  fromCenter: Point;
+  toCenter: Point;
+  fromSize: { width: number; height: number };
+  toSize: { width: number; height: number };
+}
+
+export interface ConnectionSeparation {
+  lane: number;
+  pairCount: number;
+  isBidirectionalLoop: boolean;
+  fromPortOffset: Point;
+  toPortOffset: Point;
+  curveOffset: Point;
+  railOffset: number;
+  preferredT: number;
+}
+
 export interface ConnectionLayoutInput {
   index: number;
   fromName: string;
@@ -32,6 +55,9 @@ export interface ConnectionLayoutInput {
   stepNum?: number;
   isExpanded: boolean;
   isHidden?: boolean;
+  curveOffset?: Point;
+  railOffset?: number;
+  preferredT?: number;
 }
 
 export interface ConnectionLabelLayout {
@@ -155,6 +181,195 @@ export function wrapConnectionLabel(
 }
 
 /**
+ * Compute pair-aware lane separation (for bidirectional A <-> B loops and parallel A -> B edges)
+ * plus distributed anchor port offsets on every node side so arrowheads never stack or overlap.
+ */
+export function computeConnectionSeparation(
+  items: ConnectionPairInput[],
+): Map<number, ConnectionSeparation> {
+  const result = new Map<number, ConnectionSeparation>();
+
+  // 1. Group by unordered node pair to assign consistent world-space lanes
+  const pairGroups = new Map<string, ConnectionPairInput[]>();
+  for (const item of items) {
+    const pairKey =
+      item.fromName <= item.toName
+        ? `${item.fromName}::${item.toName}`
+        : `${item.toName}::${item.fromName}`;
+    const list = pairGroups.get(pairKey) || [];
+    list.push(item);
+    pairGroups.set(pairKey, list);
+  }
+
+  const pairMeta = new Map<
+    number,
+    {
+      lane: number;
+      pairCount: number;
+      isBidirectionalLoop: boolean;
+      normal: Point;
+      curveOffset: Point;
+      railOffset: number;
+      preferredT: number;
+    }
+  >();
+
+  for (const group of pairGroups.values()) {
+    const count = group.length;
+    if (count === 1) {
+      const single = group[0];
+      pairMeta.set(single.index, {
+        lane: 0,
+        pairCount: 1,
+        isBidirectionalLoop: false,
+        normal: { x: 0, y: 0 },
+        curveOffset: { x: 0, y: 0 },
+        railOffset: 0,
+        preferredT: 0.5,
+      });
+      continue;
+    }
+
+    const forwardItems = group
+      .filter((g) => g.fromName <= g.toName)
+      .sort((a, b) => a.index - b.index);
+    const reverseItems = group
+      .filter((g) => g.fromName > g.toName)
+      .sort((a, b) => a.index - b.index);
+    const isBidirectionalLoop = forwardItems.length > 0 && reverseItems.length > 0;
+    const ordered = [...forwardItems, ...reverseItems];
+
+    // Canonical axis from lexicographically smaller node -> larger node
+    const ref = forwardItems[0] || reverseItems[0];
+    const canonFrom = ref.fromName <= ref.toName ? ref.fromCenter : ref.toCenter;
+    const canonTo = ref.fromName <= ref.toName ? ref.toCenter : ref.fromCenter;
+    const dx = canonTo.x - canonFrom.x;
+    const dy = canonTo.y - canonFrom.y;
+    const dist = Math.hypot(dx, dy) || 1;
+    // World-space perpendicular unit normal to canonical vector
+    const normal: Point = { x: -dy / dist, y: dx / dist };
+
+    const bowMag =
+      Math.min(Math.max(dist * 0.14, 28), 58) * (isBidirectionalLoop ? 1.15 : 0.92);
+
+    ordered.forEach((item, rank) => {
+      const lane =
+        count === 2
+          ? rank === 0
+            ? -1
+            : 1
+          : count === 3
+            ? (rank - 1) * 1.15
+            : rank - (count - 1) / 2;
+
+      // Stagger preferred label anchor along the separated paths
+      let preferredT = 0.5;
+      if (isBidirectionalLoop && count === 2) {
+        // Both forward (A->B) and reverse (B->A) sit at t=0.44 from their own source,
+        // placing them at opposite horizontal thirds (0.44 vs 0.56 in canonical space)
+        preferredT = 0.44;
+      } else {
+        preferredT = 0.36 + (rank / Math.max(1, count - 1)) * 0.28;
+      }
+
+      pairMeta.set(item.index, {
+        lane,
+        pairCount: count,
+        isBidirectionalLoop,
+        normal,
+        curveOffset: {
+          x: normal.x * lane * bowMag,
+          y: normal.y * lane * bowMag,
+        },
+        railOffset: lane * 22,
+        preferredT,
+      });
+    });
+  }
+
+  // 2. Spread anchor ports along every node side that has multiple attached edges
+  interface SideAttachment {
+    connIndex: number;
+    end: 'from' | 'to';
+    otherCenter: Point;
+    boxSpan: number;
+    axis: 'x' | 'y';
+    laneTieBreak: number;
+  }
+
+  const sideGroups = new Map<string, SideAttachment[]>();
+  const registerSide = (
+    nodeName: string,
+    side: string,
+    connIndex: number,
+    end: 'from' | 'to',
+    otherCenter: Point,
+    nodeSize: { width: number; height: number },
+  ) => {
+    if (!['left', 'right', 'top', 'bottom'].includes(side)) return;
+    const axis: 'x' | 'y' = side === 'left' || side === 'right' ? 'y' : 'x';
+    const boxSpan = axis === 'y' ? nodeSize.height : nodeSize.width;
+    const meta = pairMeta.get(connIndex);
+    const laneTieBreak = meta
+      ? meta.lane * (axis === 'y' ? meta.normal.y : meta.normal.x) * 80
+      : 0;
+    const key = `${nodeName}::${side}`;
+    const list = sideGroups.get(key) || [];
+    list.push({ connIndex, end, otherCenter, boxSpan, axis, laneTieBreak });
+    sideGroups.set(key, list);
+  };
+
+  for (const item of items) {
+    registerSide(item.fromName, item.fromPoint, item.index, 'from', item.toCenter, item.fromSize);
+    registerSide(item.toName, item.toPoint, item.index, 'to', item.fromCenter, item.toSize);
+  }
+
+  const fromOffsets = new Map<number, Point>();
+  const toOffsets = new Map<number, Point>();
+
+  for (const attachments of sideGroups.values()) {
+    if (attachments.length <= 1) continue;
+    const axis = attachments[0].axis;
+    const boxSpan = attachments[0].boxSpan;
+
+    // Sort by geometric position of the opposite endpoint + pair lane tie-breaker to prevent border crossings
+    const sorted = [...attachments].sort((a, b) => {
+      const scoreA = a.otherCenter[axis] + a.laneTieBreak;
+      const scoreB = b.otherCenter[axis] + b.laneTieBreak;
+      if (Math.abs(scoreA - scoreB) > 1e-3) return scoreA - scoreB;
+      return a.connIndex - b.connIndex;
+    });
+
+    const usableSpan = Math.min(Math.max(boxSpan * 0.62, 20), (sorted.length - 1) * 16);
+    sorted.forEach((att, rank) => {
+      const delta = (rank / Math.max(1, sorted.length - 1) - 0.5) * usableSpan;
+      const offset: Point = axis === 'y' ? { x: 0, y: delta } : { x: delta, y: 0 };
+      if (att.end === 'from') {
+        fromOffsets.set(att.connIndex, offset);
+      } else {
+        toOffsets.set(att.connIndex, offset);
+      }
+    });
+  }
+
+  for (const item of items) {
+    const meta = pairMeta.get(item.index)!;
+    result.set(item.index, {
+      lane: meta.lane,
+      pairCount: meta.pairCount,
+      isBidirectionalLoop: meta.isBidirectionalLoop,
+      fromPortOffset: fromOffsets.get(item.index) || { x: 0, y: 0 },
+      toPortOffset: toOffsets.get(item.index) || { x: 0, y: 0 },
+      curveOffset: meta.curveOffset,
+      railOffset: meta.railOffset,
+      preferredT: meta.preferredT,
+    });
+  }
+
+  return result;
+}
+
+/**
  * Compute the polyline vertices for an orthogonal connection path.
  * Shared by both SVG path rendering and label placement so labels always sit on the true path.
  */
@@ -165,6 +380,7 @@ export function getOrthogonalPoints(
   y2: number,
   fromPoint: string,
   toPoint: string,
+  railOffset: number = 0,
 ): Point[] {
   const dx = x2 - x1;
   const dy = y2 - y1;
@@ -186,7 +402,10 @@ export function getOrthogonalPoints(
     if (fromGoingRight === toGoingRight) {
       // Same-side bow (e.g. right -> right) should bow outward beyond both anchors
       if (fromPoint === 'right' && toPoint === 'right') {
-        const bowX = Math.max(x1, x2) + Math.max(minSegment + 24, Math.min(Math.abs(dy) * 0.2, 85));
+        const bowX =
+          Math.max(x1, x2) +
+          Math.max(minSegment + 24, Math.min(Math.abs(dy) * 0.2, 85)) +
+          Math.abs(railOffset);
         return [
           { x: x1, y: y1 },
           { x: bowX, y: y1 },
@@ -195,7 +414,10 @@ export function getOrthogonalPoints(
         ];
       }
       if (fromPoint === 'left' && toPoint === 'left') {
-        const bowX = Math.min(x1, x2) - Math.max(minSegment + 24, Math.min(Math.abs(dy) * 0.2, 85));
+        const bowX =
+          Math.min(x1, x2) -
+          Math.max(minSegment + 24, Math.min(Math.abs(dy) * 0.2, 85)) -
+          Math.abs(railOffset);
         return [
           { x: x1, y: y1 },
           { x: bowX, y: y1 },
@@ -203,7 +425,7 @@ export function getOrthogonalPoints(
           { x: x2, y: y2 },
         ];
       }
-      const midX = x1 + dx / 2;
+      const midX = x1 + dx / 2 + railOffset;
       return [
         { x: x1, y: y1 },
         { x: midX, y: y1 },
@@ -212,7 +434,23 @@ export function getOrthogonalPoints(
       ];
     }
     if (areFacingEachOther()) {
-      const midX = x1 + dx / 2;
+      // When nearly colinear horizontally (a tight horizontal A <-> B loop),
+      // bow into a clean top/bottom rail if railOffset is non-zero so the two segments separate visually.
+      if (Math.abs(dy) < 18 && Math.abs(railOffset) > 1) {
+        const exitX = x1 + (fromGoingRight ? minSegment : -minSegment);
+        const entryX = x2 + (toGoingRight ? minSegment : -minSegment);
+        const midY = (y1 + y2) / 2 + railOffset * 1.35;
+        return [
+          { x: x1, y: y1 },
+          { x: exitX, y: y1 },
+          { x: exitX, y: midY },
+          { x: entryX, y: midY },
+          { x: entryX, y: y2 },
+          { x: x2, y: y2 },
+        ];
+      }
+      const clampedShift = Math.max(-Math.abs(dx) * 0.28, Math.min(Math.abs(dx) * 0.28, railOffset));
+      const midX = x1 + dx / 2 + clampedShift;
       return [
         { x: x1, y: y1 },
         { x: midX, y: y1 },
@@ -220,7 +458,7 @@ export function getOrthogonalPoints(
         { x: x2, y: y2 },
       ];
     }
-    const offset = Math.max(minSegment, Math.abs(dy) / 2 + 20);
+    const offset = Math.max(minSegment, Math.abs(dy) / 2 + 20) + Math.abs(railOffset);
     const shouldGoAbove = dy <= 0;
     const routeY = shouldGoAbove ? Math.min(y1, y2) - offset : Math.max(y1, y2) + offset;
     const exitX = x1 + (fromGoingRight ? minSegment : -minSegment);
@@ -239,7 +477,21 @@ export function getOrthogonalPoints(
     const fromGoingDown = fromPoint === 'bottom';
     const toGoingDown = toPoint === 'bottom';
     if (fromGoingDown === toGoingDown || areFacingEachOther()) {
-      const midY = y1 + dy / 2;
+      if (Math.abs(dx) < 18 && Math.abs(railOffset) > 1) {
+        const exitY = y1 + (fromGoingDown ? minSegment : -minSegment);
+        const entryY = y2 + (toGoingDown ? minSegment : -minSegment);
+        const midX = (x1 + x2) / 2 + railOffset * 1.35;
+        return [
+          { x: x1, y: y1 },
+          { x: x1, y: exitY },
+          { x: midX, y: exitY },
+          { x: midX, y: entryY },
+          { x: x2, y: entryY },
+          { x: x2, y: y2 },
+        ];
+      }
+      const clampedShift = Math.max(-Math.abs(dy) * 0.28, Math.min(Math.abs(dy) * 0.28, railOffset));
+      const midY = y1 + dy / 2 + clampedShift;
       return [
         { x: x1, y: y1 },
         { x: x1, y: midY },
@@ -247,7 +499,7 @@ export function getOrthogonalPoints(
         { x: x2, y: y2 },
       ];
     }
-    const offset = Math.max(minSegment, Math.abs(dx) / 2 + 20);
+    const offset = Math.max(minSegment, Math.abs(dx) / 2 + 20) + Math.abs(railOffset);
     const shouldGoLeft = dx <= 0;
     const routeX = shouldGoLeft ? Math.min(x1, x2) - offset : Math.max(x1, x2) + offset;
     const exitY = y1 + (fromGoingDown ? minSegment : -minSegment);
@@ -315,6 +567,7 @@ export function getCurvedControlGeometry(
   y2: number,
   fromPoint: string,
   toPoint: string,
+  curveOffset: Point = { x: 0, y: 0 },
 ): {
   p0: Point;
   lead1: Point;
@@ -326,13 +579,22 @@ export function getCurvedControlGeometry(
   const fromDir = getAnchorDirection(fromPoint);
   const toDir = getAnchorDirection(toPoint);
   const distance = Math.hypot(x2 - x1, y2 - y1);
-  const lead = Math.min(Math.max(distance * 0.2, 18), 48);
+  const hasBow = Math.hypot(curveOffset.x, curveOffset.y) > 1;
+  const lead = hasBow
+    ? Math.min(Math.max(distance * 0.08, 8), 18)
+    : Math.min(Math.max(distance * 0.2, 18), 48);
   const control = Math.min(Math.max(distance * 0.35, 32), 140);
 
   const lead1 = { x: x1 + fromDir.x * lead, y: y1 + fromDir.y * lead };
   const lead2 = { x: x2 + toDir.x * lead, y: y2 + toDir.y * lead };
-  const c1 = { x: lead1.x + fromDir.x * control, y: lead1.y + fromDir.y * control };
-  const c2 = { x: lead2.x + toDir.x * control, y: lead2.y + toDir.y * control };
+  const c1 = {
+    x: lead1.x + fromDir.x * control + curveOffset.x,
+    y: lead1.y + fromDir.y * control + curveOffset.y,
+  };
+  const c2 = {
+    x: lead2.x + toDir.x * control + curveOffset.x,
+    y: lead2.y + toDir.y * control + curveOffset.y,
+  };
 
   return {
     p0: { x: x1, y: y1 },
@@ -416,6 +678,8 @@ export function sampleConnectionPath(
   fromPoint: string,
   toPoint: string,
   t: number,
+  curveOffset?: Point,
+  railOffset?: number,
 ): { point: Point; tangent: Point } {
   if (linePattern === 'curved') {
     const geom = getCurvedControlGeometry(
@@ -425,11 +689,12 @@ export function sampleConnectionPath(
       toPos.y,
       fromPoint,
       toPoint,
+      curveOffset,
     );
     return sampleCubicBezier(geom.lead1, geom.c1, geom.c2, geom.lead2, t);
   }
   if (linePattern === 'stepped') {
-    const midX = (fromPos.x + toPos.x) / 2;
+    const midX = (fromPos.x + toPos.x) / 2 + (railOffset || 0);
     return samplePolyline(
       [
         fromPos,
@@ -444,7 +709,15 @@ export function sampleConnectionPath(
     return samplePolyline([fromPos, toPos], t);
   }
   return samplePolyline(
-    getOrthogonalPoints(fromPos.x, fromPos.y, toPos.x, toPos.y, fromPoint, toPoint),
+    getOrthogonalPoints(
+      fromPos.x,
+      fromPos.y,
+      toPos.x,
+      toPos.y,
+      fromPoint,
+      toPoint,
+      railOffset,
+    ),
     t,
   );
 }
@@ -541,9 +814,11 @@ export function computeConnectionLabelLayouts(
     const siblingCount = siblings.length;
 
     const baseT =
-      siblingCount > 1
-        ? 0.35 + (siblingRank / Math.max(1, siblingCount - 1)) * 0.3
-        : 0.5;
+      typeof item.preferredT === 'number'
+        ? item.preferredT
+        : siblingCount > 1
+          ? 0.35 + (siblingRank / Math.max(1, siblingCount - 1)) * 0.3
+          : 0.5;
 
     const tCandidates = Array.from(
       new Set([baseT, 0.5, 0.38, 0.62, 0.28, 0.72, 0.2, 0.8]),
@@ -558,6 +833,8 @@ export function computeConnectionLabelLayouts(
       item.fromPoint,
       item.toPoint,
       baseT,
+      item.curveOffset,
+      item.railOffset,
     ).point;
     let bestT = baseT;
 
@@ -570,6 +847,8 @@ export function computeConnectionLabelLayouts(
           item.fromPoint,
           item.toPoint,
           t,
+          item.curveOffset,
+          item.railOffset,
         );
         const perpX = -tangent.y;
         const perpY = tangent.x;
