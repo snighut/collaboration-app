@@ -71,6 +71,7 @@ prompts over time):
 | 2027-01-01 | Iter J | **N1** Payment Ledger (new) | `gemini-3.5-flash-lite` (API + Qwen fallback router) | `qwen3-embedding-0.6b` (`a2366694`, 42 patterns) | `7b80efd` | `0deaec5` | 13 nodes / 19 edges / 6 grp | **9.8s** (1 LLM call!) | **97/100** | **PASS** | **Unseen fintech domain**; validated on Attempt 1, 0 gaps |
 | 2027-01-01 | Iter J | **N2** Enterprise AI RAG (new) | `gemini-3.5-flash-lite` (API + Qwen fallback router) | `qwen3-embedding-0.6b` (`a2366694`, 42 patterns) | `7b80efd` | `0deaec5` | 18 nodes / 24 edges / 6 grp | **12.2s** (1 LLM call!) | **98/100** | **PASS** | **Unseen enterprise AI domain**; validated on Attempt 1, full AI node taxonomy |
 | 2027-01-01 | Iter J | **N3** Ride-Hailing Dispatch (new) | `gemini-3.5-flash-lite` (API + Qwen fallback router) | `qwen3-embedding-0.6b` (`a2366694`, 42 patterns) | `7b80efd` | `0deaec5` | 14 nodes / 17 edges / 6 grp | **10.0s** (1 LLM call!) | **97/100** | **PASS** | **Unseen geospatial dispatch domain**; validated on Attempt 1, H3 + outbox billing |
+| 2027-01-01 | Iter K | **25-Domain UI E2E Suite** (replacing oldest 25 Dec 23–25 `cancelled` designs) | `gemini-3.5-flash-lite` (API + Qwen fallback router) | `qwen3-embedding-0.6b` (`a2366694`, 42 patterns) | `56bd370`→`9855b2a` | `487a783` | 12–22 nodes / 12–30 edges (25/25 w/ thumbs) | **6.7–26.3s** (~11–14s median) | **99.48/100** *(automated validator mean; see note)* | **24/25 `validated`**, 1 `draft` (95) | **25/25 saved w/ thumbnails**; 31-design library mean **99.58/100** (min 95) |
 
 ---
 
@@ -204,3 +205,43 @@ prompts over time):
     - **N2 Enterprise AI RAG & Agent Platform (`dcc06492`) — `98/100` in `12.2s`:** 18 nodes / 24 edges (input/output `Guardrail` + `TenantPolicyDB`, `AgentOrchestrator`, `EmbeddingModel`, tenant/ACL-filtered `VectorDB`, TPM-aware `ModelRouter -> vLLM & FrontierLLM`, `ConnectorSyncWorker`, usage outbox + append-only `AuditLogDB` + `DeadLetterQueue`).
     - **N3 Ride-Hailing Dispatch (`a07e9a20`) — `97/100` in `10.0s`:** 14 nodes / 17 edges (`LocationIngestService -> SpatialIndexCache` H3 cells, `DispatchService -> ETARoutingService & SurgePricingService & TripStateDB` atomic offer lock + outbox, `OutboxRelay -> EventBroker -> BillingWorker -> PaymentProvider` idempotent charge + `DeadLetterQueue`).
   - **Live Router Failover Observed:** During local benchmarking, a transient upstream Gemini `5xx` automatically triggered `DesignModelRouter` failover to local `qwen3-coder-30b-a3b` without failing the request.
+
+### Iteration K (2027-01-01) — 25-Domain Headed UI E2E Sweep, Relaxed Schema Caps & Validator / UX Bug Fixes (`llm-service` `56bd370`→`56bcf1c`→`9855b2a`, `collaboration-app` `487a783`, `design-service` `THROTTLE_LIMIT=600`)
+- **Changes shipped & deployed (`homelab-infrastructure` PR #62–#65):**
+  - **`llm-service` PR #37 (`6fc45f2`) + PR #38 (`56bd370`):** Relaxed overly tight Zod caps originally written for 8B local models (`criticalFlows[].steps` 10→25, `criticalFlows` 8→12, `mechanisms` 2→5×300, `purpose`/`scalingPlan` 120→400, `limitations`/`alternatives` 80→300, `description` 280→800, `invariant`/`enforcement`/`recovery` 200→400) and hardened AI passive-store deterministic healing (`vector-db`, `kv-cache`, `passive_store -> compute` return-arrow flip). Unblocked all 3 dense Enterprise AI prompts (AWS Bedrock, Anthropic Claude, Cursor/Copilot) to **3/3 first-attempt pass**.
+  - **`llm-service` PR #39 (`56bcf1c`) + PR #40 (`9855b2a`):** Eliminated 4 false-positive `score=0` validator rules (bidirectional WebSocket push `gateway -> client`, `kv-cache`/`cdn` coverage, Edge KV / RTB / AI cache fallbacks, dual-plane `AnycastLB + APIGateway`), normalized missing/null context fields during refinement, replaced the all-or-nothing `score=0` cliff with a bounded proportional failing score (`15..70`, `passed: false`), and protected completed validation context persistence from late client disconnects (**19/19 suites, 178/178 tests**).
+  - **`collaboration-app` PR #52–#55 (`487a783`):** Bidirectional loop & parallel arrow port separation, obstacle-avoiding rounded `Ortho Bus` routing, exact `All Flows` blueprint step matching, auto-expanding `DesignGroup` drag bounds, lazy private thumbnails (`IntersectionObserver` + `loading="lazy"`), and new-tab preview for in-flight drafts (**76/76 tests**).
+  - **`design-service` (`THROTTLE_LIMIT=600` in `lab`):** Combined with lazy thumbnails, eliminated `/mydesigns` `HTTP 429` bursts (verified live in headed browser: **24/24 `HTTP 200`**, `0` `429`s).
+- **25-Domain Headed Chat UI E2E Results (replacing the 25 oldest Dec 23–25 `cancelled` baseline designs):**
+  > **Honest scoring note:** Scores in the table below are the service's deterministic + semantic `validationScore` recorded in `designs_v2.context.generation.validationScore` (not an independent 25-design manual rubric audit). Visual canvas quality was spot-checked on headed browser (`Cursor & GitHub Copilot`, 22 nodes / 27 edges: clean 7-swimlane auto-fit, zero orphans, rounded `Ortho Bus` corridors).
+
+| # | Domain | Design ID | Status | Automated Score | Nodes / Edges | Thumbnail |
+| :-: | :--- | :--- | :-: | :-: | :-: | :-: |
+| 1 | Instagram Infrastructure | `c54f2b73` | `validated` | **100** | 17 / 24 | Yes |
+| 2 | Microsoft 365 Copilot & Foundry AI | `82356cca` | `validated` | **100** | 22 / 29 | Yes |
+| 3 | Google Gemini Enterprise & Vertex Agent | `1c743afa` | `validated` | **100** | 17 / 20 | Yes |
+| 4 | AWS Bedrock with AgentCore AI | `8067db30` | `validated` | **100** | 17 / 24 | Yes |
+| 5 | OpenAI ChatGPT Enterprise AI Assistant | `6d13e4fd` | `validated` | **100** | 19 / 22 | Yes |
+| 6 | Anthropic Claude Enterprise | `70d40810` | `validated` | **96** | 21 / 25 | Yes |
+| 7 | Netflix Video Streaming & Open Connect CDN | `daf7fd2b` | `validated` | **100** | 16 / 21 | Yes |
+| 8 | Figma Real-Time Collaborative Editing | `7f21cbbb` | `validated` | **96** | 12 / 18 | Yes |
+| 9 | Coinbase/Robinhood Order Matching Engine | `edbd26e9` | `validated` | **100** | 13 / 14 | Yes |
+| 10 | Discord Messaging, Presence & Voice | `0013ee65` | `validated` | **100** | 13 / 22 | Yes |
+| 11 | Datadog High-Cardinality Observability | `fe886f92` | `validated` | **100** | 12 / 15 | Yes |
+| 12 | GitHub Code Hosting & CI/CD | `6a9a7d70` | `validated` | **100** | 13 / 12 | Yes |
+| 13 | Cloudflare Global Edge WAF & Workers | `473eeefd` | `draft` | **95** | 16 / 19 | Yes |
+| 14 | Shopify Multi-Tenant Flash-Sale Checkout | `389a0f17` | `validated` | **100** | 19 / 24 | Yes |
+| 15 | YouTube Ingestion, Transcoding & Live | `159fa6aa` | `validated` | **100** | 16 / 30 | Yes |
+| 16 | Spotify Audio Streaming & Hybrid Recs | `c9efab01` | `validated` | **100** | 12 / 14 | Yes |
+| 17 | DoorDash Food Delivery & Logistics | `ebe125ad` | `validated` | **100** | 15 / 22 | Yes |
+| 18 | Airbnb Global Travel Marketplace | `9fbb8c9f` | `validated` | **100** | 19 / 22 | Yes |
+| 19 | Plaid Financial Data Aggregation | `661396a0` | `validated` | **100** | 14 / 19 | Yes |
+| 20 | Slack Enterprise Messaging | `e726c934` | `validated` | **100** | 16 / 18 | Yes |
+| 21 | Amazon Search & RTB Sponsored Ads | `7d2d6fad` | `validated` | **100** | 17 / 26 | Yes |
+| 22 | Cursor & GitHub Copilot AI Assistant | `eb538a74` | `validated` | **100** | 21 / 28 | Yes |
+| 23 | Perplexity Real-Time AI Answer Engine | `4cb55b39` | `validated` | **100** | 20 / 24 | Yes |
+| 24 | Waymo/Tesla Fleet Telemetry & ML Training | `b76ed581` | `validated` | **100** | 12 / 16 | Yes |
+| 25 | Stripe Global Payment Processing | `a0ef64df` | `validated` | **100** | 16 / 20 | Yes |
+| — | **25-Domain Suite Mean** | — | **24/25 `validated`** | **99.48/100** | **16.2 / 21.1 avg** | **25/25** |
+
+- **Library cleanup:** Pruned 31 superseded today intermediates, 25 superseded Dec 23–25 `cancelled` baseline designs, and 30 duplicate/low-scoring eval runs; live `/mydesigns` library holds **31 designs**, all with thumbnails, min score **95**, mean **99.58/100**.
