@@ -4,11 +4,14 @@ import { Connection, CanvasObject } from '../types';
 import { ConnectionType, getConnectionTypeDefinition, getDefaultStyleForType } from '../lib/connectionTypes';
 import {
   computeConnectionLabelLayouts,
+  computeConnectionSeparation,
   getCurvedControlGeometry,
   getOrthogonalPoints,
   LABEL_FONT_SIZE,
   polylineToSvgPath,
   type ConnectionLayoutInput,
+  type ConnectionPairInput,
+  type Point,
 } from '../lib/connectionLabelLayout';
 
 interface ConnectionRendererProps {
@@ -398,7 +401,8 @@ const getSmoothCurvedPathWithAnchors = (
   x2: number,
   y2: number,
   fromPoint: string,
-  toPoint: string
+  toPoint: string,
+  curveOffset?: Point
 ): string => {
   const { p0, lead1, c1, c2, lead2, p3 } = getCurvedControlGeometry(
     x1,
@@ -407,6 +411,7 @@ const getSmoothCurvedPathWithAnchors = (
     y2,
     fromPoint,
     toPoint,
+    curveOffset,
   );
   return `M ${p0.x} ${p0.y} L ${lead1.x} ${lead1.y} C ${c1.x} ${c1.y}, ${c2.x} ${c2.y}, ${lead2.x} ${lead2.y} L ${p3.x} ${p3.y}`;
 };
@@ -414,8 +419,8 @@ const getSmoothCurvedPathWithAnchors = (
 /**
  * Generate stepped path points (for message queues)
  */
-const getSteppedPath = (x1: number, y1: number, x2: number, y2: number): string => {
-  const midX = (x1 + x2) / 2;
+const getSteppedPath = (x1: number, y1: number, x2: number, y2: number, railOffset: number = 0): string => {
+  const midX = (x1 + x2) / 2 + railOffset;
   return `M ${x1} ${y1} L ${midX} ${y1} L ${midX} ${y2} L ${x2} ${y2}`;
 };
 
@@ -429,9 +434,10 @@ const getOrthogonalPath = (
   x2: number,
   y2: number,
   fromPoint: string,
-  toPoint: string
+  toPoint: string,
+  railOffset: number = 0
 ): string => {
-  return polylineToSvgPath(getOrthogonalPoints(x1, y1, x2, y2, fromPoint, toPoint));
+  return polylineToSvgPath(getOrthogonalPoints(x1, y1, x2, y2, fromPoint, toPoint, railOffset));
 };
 
 /**
@@ -459,13 +465,50 @@ const ConnectionRenderer: React.FC<ConnectionRendererProps> = ({
   // Precompute static geometry + collision-free label layouts WITHOUT depending on
   // hover/selection/editing state so hovering or clicking NEVER shifts or flickers labels.
   const baseConnections = useMemo(() => {
-    const geomList = connections.map((conn, index) => {
+    const preResolved = connections.map((conn, index) => {
       const fromName = typeof conn.from === 'string' ? conn.from : conn.from.name;
       const toName = typeof conn.to === 'string' ? conn.to : conn.to.name;
       const fromObj = objects.find((o) => o.name === fromName);
       const toObj = objects.find((o) => o.name === toName);
       const resolvedAnchors = resolveRenderAnchors(fromObj, toObj, conn.fromPoint, conn.toPoint, objects);
+      const fromDragX = groupDragState && groupDragState.objectNames.includes(fromName) ? groupDragState.offsetX : 0;
+      const fromDragY = groupDragState && groupDragState.objectNames.includes(fromName) ? groupDragState.offsetY : 0;
+      const toDragX = groupDragState && groupDragState.objectNames.includes(toName) ? groupDragState.offsetX : 0;
+      const toDragY = groupDragState && groupDragState.objectNames.includes(toName) ? groupDragState.offsetY : 0;
+      const fromCenter: Point = fromObj
+        ? { x: fromObj.x + fromDragX + fromObj.width / 2, y: fromObj.y + fromDragY + fromObj.height / 2 }
+        : { x: 0, y: 0 };
+      const toCenter: Point = toObj
+        ? { x: toObj.x + toDragX + toObj.width / 2, y: toObj.y + toDragY + toObj.height / 2 }
+        : { x: 0, y: 0 };
+      return {
+        conn,
+        index,
+        fromName,
+        toName,
+        fromObj,
+        toObj,
+        resolvedAnchors,
+        fromCenter,
+        toCenter,
+      };
+    });
 
+    const pairInputs: ConnectionPairInput[] = preResolved.map((r) => ({
+      index: r.index,
+      fromName: r.fromName,
+      toName: r.toName,
+      fromPoint: r.resolvedAnchors.fromPoint,
+      toPoint: r.resolvedAnchors.toPoint,
+      fromCenter: r.fromCenter,
+      toCenter: r.toCenter,
+      fromSize: { width: r.fromObj?.width || 100, height: r.fromObj?.height || 80 },
+      toSize: { width: r.toObj?.width || 100, height: r.toObj?.height || 80 },
+    }));
+    const separationMap = computeConnectionSeparation(pairInputs);
+
+    const geomList = preResolved.map(({ conn, index, fromName, toName, toObj, resolvedAnchors }) => {
+      const separation = separationMap.get(index)!;
       const connectionType = (conn.connectionType as ConnectionType) || ConnectionType.DEFAULT;
       const typeDefinition = getConnectionTypeDefinition(connectionType);
       const defaultStyle = typeDefinition?.defaultStyle || getDefaultStyleForType(ConnectionType.DEFAULT);
@@ -482,8 +525,16 @@ const ConnectionRenderer: React.FC<ConnectionRendererProps> = ({
         | 'straight';
       const dashArray = getBorderDashArray(borderStyle);
 
-      const fromAnchorPos = getAnchorPosition(fromName, resolvedAnchors.fromPoint, objects, groupDragState);
-      const toAnchorPos = getAnchorPosition(toName, resolvedAnchors.toPoint, objects, groupDragState);
+      const rawFromAnchorPos = getAnchorPosition(fromName, resolvedAnchors.fromPoint, objects, groupDragState);
+      const rawToAnchorPos = getAnchorPosition(toName, resolvedAnchors.toPoint, objects, groupDragState);
+      const fromAnchorPos = {
+        x: rawFromAnchorPos.x + separation.fromPortOffset.x,
+        y: rawFromAnchorPos.y + separation.fromPortOffset.y,
+      };
+      const toAnchorPos = {
+        x: rawToAnchorPos.x + separation.toPortOffset.x,
+        y: rawToAnchorPos.y + separation.toPortOffset.y,
+      };
       const anchorDistance = Math.hypot(toAnchorPos.x - fromAnchorPos.x, toAnchorPos.y - fromAnchorPos.y);
       const toClearance = getAdaptiveExteriorClearance(toObj, anchorDistance, borderThickness);
       const fromPos = fromAnchorPos;
@@ -508,6 +559,7 @@ const ConnectionRenderer: React.FC<ConnectionRendererProps> = ({
         toPos,
         angle,
         stepNum,
+        separation,
       };
     });
 
@@ -525,6 +577,9 @@ const ConnectionRenderer: React.FC<ConnectionRendererProps> = ({
       // Always keep consistent 2-line wrapping geometry so hover/click never causes jitter or reflow
       isExpanded: false,
       isHidden: false,
+      curveOffset: g.separation.curveOffset,
+      railOffset: g.separation.railOffset,
+      preferredT: g.separation.preferredT,
     }));
 
     const labelLayouts = computeConnectionLabelLayouts(layoutInputs, objects, designGroups);
@@ -603,6 +658,7 @@ const ConnectionRenderer: React.FC<ConnectionRendererProps> = ({
       stepNum,
       showLabel,
       labelLayout,
+      separation,
     } = prepared;
 
         // Calculate path data based on line pattern (used for highlight and hit area)
@@ -614,11 +670,12 @@ const ConnectionRenderer: React.FC<ConnectionRendererProps> = ({
               toPos.x,
               toPos.y,
               resolvedAnchors.fromPoint,
-              resolvedAnchors.toPoint
+              resolvedAnchors.toPoint,
+              separation.curveOffset
             );
           }
           if (effectiveLinePattern === 'stepped') {
-            return getSteppedPath(fromPos.x, fromPos.y, toPos.x, toPos.y);
+            return getSteppedPath(fromPos.x, fromPos.y, toPos.x, toPos.y, separation.railOffset);
           }
           if (effectiveLinePattern === 'straight') {
             return `M ${fromPos.x} ${fromPos.y} L ${toPos.x} ${toPos.y}`;
@@ -629,7 +686,8 @@ const ConnectionRenderer: React.FC<ConnectionRendererProps> = ({
             toPos.x,
             toPos.y,
             resolvedAnchors.fromPoint,
-            resolvedAnchors.toPoint
+            resolvedAnchors.toPoint,
+            separation.railOffset
           );
         };
 
@@ -973,6 +1031,16 @@ const ConnectionRenderer: React.FC<ConnectionRendererProps> = ({
               (fromName === activeFromName && toName === activeToName) ||
               (fromName === activeToName && toName === activeFromName);
             if (isSiblingOfActive) isDimmed = true;
+          }
+        } else if (hoveredConnectionIndex !== null && !isHovered && !isActive) {
+          const hoveredConn = connections[hoveredConnectionIndex];
+          if (hoveredConn) {
+            const hoveredFromName = typeof hoveredConn.from === 'string' ? hoveredConn.from : hoveredConn.from.name;
+            const hoveredToName = typeof hoveredConn.to === 'string' ? hoveredConn.to : hoveredConn.to.name;
+            const isSiblingOfHovered =
+              (fromName === hoveredFromName && toName === hoveredToName) ||
+              (fromName === hoveredToName && toName === hoveredFromName);
+            if (isSiblingOfHovered) isDimmed = true;
           }
         }
 
