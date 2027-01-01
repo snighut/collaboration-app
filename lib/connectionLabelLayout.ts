@@ -553,11 +553,45 @@ export function getOrthogonalPoints(
   ];
 }
 
-export function polylineToSvgPath(points: Point[]): string {
+export function polylineToSvgPath(points: Point[], cornerRadius: number = 10): string {
   if (points.length === 0) return '';
-  return points
-    .map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x} ${p.y}`)
-    .join(' ');
+  if (points.length <= 2 || cornerRadius <= 0) {
+    return points
+      .map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x} ${p.y}`)
+      .join(' ');
+  }
+  const cmds: string[] = [`M ${points[0].x} ${points[0].y}`];
+  for (let i = 1; i < points.length - 1; i++) {
+    const prev = points[i - 1];
+    const curr = points[i];
+    const next = points[i + 1];
+    const d1x = curr.x - prev.x;
+    const d1y = curr.y - prev.y;
+    const d2x = next.x - curr.x;
+    const d2y = next.y - curr.y;
+    const len1 = Math.hypot(d1x, d1y);
+    const len2 = Math.hypot(d2x, d2y);
+    if (len1 < 1e-3 || len2 < 1e-3) {
+      cmds.push(`L ${curr.x} ${curr.y}`);
+      continue;
+    }
+    // Check if nearly colinear (no corner to round)
+    const dot = (d1x * d2x + d1y * d2y) / (len1 * len2);
+    if (dot > 0.995) {
+      cmds.push(`L ${curr.x} ${curr.y}`);
+      continue;
+    }
+    const r = Math.min(cornerRadius, len1 * 0.45, len2 * 0.45);
+    const pBeforeX = curr.x - (d1x / len1) * r;
+    const pBeforeY = curr.y - (d1y / len1) * r;
+    const pAfterX = curr.x + (d2x / len2) * r;
+    const pAfterY = curr.y + (d2y / len2) * r;
+    cmds.push(`L ${pBeforeX} ${pBeforeY}`);
+    cmds.push(`Q ${curr.x} ${curr.y} ${pAfterX} ${pAfterY}`);
+  }
+  const last = points[points.length - 1];
+  cmds.push(`L ${last.x} ${last.y}`);
+  return cmds.join(' ');
 }
 
 export function getCurvedControlGeometry(
@@ -578,12 +612,34 @@ export function getCurvedControlGeometry(
 } {
   const fromDir = getAnchorDirection(fromPoint);
   const toDir = getAnchorDirection(toPoint);
-  const distance = Math.hypot(x2 - x1, y2 - y1);
+  const dx = x2 - x1;
+  const dy = y2 - y1;
+  const distance = Math.hypot(dx, dy);
   const hasBow = Math.hypot(curveOffset.x, curveOffset.y) > 1;
-  const lead = hasBow
+
+  // Detect facing horizontal / vertical anchors so control handles never overshoot
+  // past the midpoint and curl backwards on close or steeply offset node pairs.
+  const facingHorizontal =
+    (fromPoint === 'right' && toPoint === 'left' && dx > 0) ||
+    (fromPoint === 'left' && toPoint === 'right' && dx < 0);
+  const facingVertical =
+    (fromPoint === 'bottom' && toPoint === 'top' && dy > 0) ||
+    (fromPoint === 'top' && toPoint === 'bottom' && dy < 0);
+
+  let lead = hasBow
     ? Math.min(Math.max(distance * 0.08, 8), 18)
-    : Math.min(Math.max(distance * 0.2, 18), 48);
-  const control = Math.min(Math.max(distance * 0.35, 32), 140);
+    : Math.min(Math.max(distance * 0.16, 12), 36);
+  let control = Math.min(Math.max(distance * 0.32, 24), 120);
+
+  if (facingHorizontal) {
+    const absDx = Math.abs(dx);
+    lead = Math.min(lead, Math.max(4, absDx * 0.12));
+    control = Math.min(control, Math.max(10, absDx * 0.36));
+  } else if (facingVertical) {
+    const absDy = Math.abs(dy);
+    lead = Math.min(lead, Math.max(4, absDy * 0.12));
+    control = Math.min(control, Math.max(10, absDy * 0.36));
+  }
 
   const lead1 = { x: x1 + fromDir.x * lead, y: y1 + fromDir.y * lead };
   const lead2 = { x: x2 + toDir.x * lead, y: y2 + toDir.y * lead };
