@@ -56,6 +56,7 @@ const ChatSidebar: React.FC<{ sourceDesignId?: string; sourceDesignName?: string
   const [isInfoExpanded, setIsInfoExpanded] = useState(false);
   const [useQwen, setUseQwen] = useState(true);
   const [includeDesignContext, setIncludeDesignContext] = useState(true);
+  const [mobileViewport, setMobileViewport] = useState<{ top: number; height: number; keyboardOpen: boolean } | null>(null);
   const [selectedNodeName, setSelectedNodeName] = useState<string | null>(null);
   const [showConstraints, setShowConstraints] = useState(false);
   const [scaleConstraint, setScaleConstraint] = useState<string | null>(null);
@@ -140,6 +141,39 @@ const ChatSidebar: React.FC<{ sourceDesignId?: string; sourceDesignName?: string
       window.removeEventListener('nighutlabs:canvas-selection', handleCanvasSelection as EventListener);
     };
   }, []);
+  useEffect(() => {
+    if (!isExpanded || typeof window === 'undefined') {
+      setMobileViewport(null);
+      return;
+    }
+    const vv = window.visualViewport;
+    if (!vv) {
+      setMobileViewport(null);
+      return;
+    }
+    const syncViewport = () => {
+      if (window.innerWidth >= 768) {
+        setMobileViewport(null);
+        return;
+      }
+      const keyboardOpen = window.innerHeight - vv.height > 120 || vv.height < 520;
+      const top = keyboardOpen ? Math.max(0, Math.round(vv.offsetTop)) : Math.max(64, Math.round(vv.offsetTop));
+      const height = keyboardOpen
+        ? Math.max(220, Math.round(vv.height))
+        : Math.max(240, Math.round(vv.height - Math.max(0, 64 - vv.offsetTop)));
+      setMobileViewport({ top, height, keyboardOpen });
+    };
+    syncViewport();
+    vv.addEventListener('resize', syncViewport);
+    vv.addEventListener('scroll', syncViewport);
+    window.addEventListener('resize', syncViewport);
+    return () => {
+      vv.removeEventListener('resize', syncViewport);
+      vv.removeEventListener('scroll', syncViewport);
+      window.removeEventListener('resize', syncViewport);
+    };
+  }, [isExpanded]);
+
   useEffect(() => {
     if (!isLoading) return;
     const started = Date.now();
@@ -516,21 +550,33 @@ const ChatSidebar: React.FC<{ sourceDesignId?: string; sourceDesignName?: string
     }
   };
 
+  const isCompactMobile = Boolean(mobileViewport?.keyboardOpen);
+
   return (
     <>
       {/* Expandable Sidebar */}
       <div
-        className={`fixed top-16 right-0 h-[calc(100vh-64px)] bg-white dark:bg-neutral-800 border-l border-teal-200 dark:border-teal-900 shadow-2xl shadow-teal-900/10 flex flex-col ${
-          isExpanded ? 'w-full md:w-96 z-50' : 'w-0 z-40'
+        data-testid="chat-sidebar-container"
+        style={
+          isExpanded && mobileViewport
+            ? { top: `${mobileViewport.top}px`, height: `${mobileViewport.height}px` }
+            : undefined
+        }
+        className={`fixed top-16 right-0 h-[calc(100dvh-64px)] bg-white dark:bg-neutral-800 border-l border-teal-200 dark:border-teal-900 shadow-2xl shadow-teal-900/10 flex flex-col overflow-hidden ${
+          isExpanded
+            ? isCompactMobile
+              ? 'w-full md:w-96 z-[2100]'
+              : 'w-full md:w-96 z-[1200]'
+            : 'w-0 z-40'
         }`}
       >
         {/* Chat Header - Fixed at top */}
         {isExpanded && (
-          <div className="p-4 border-b border-teal-100 dark:border-teal-900/60 bg-white dark:bg-neutral-800 shrink-0">
-            <div className="flex items-center justify-between mb-1">
-              <h2 className="flex items-center gap-2 text-lg font-bold text-gray-900 dark:text-gray-100">
-                <span className="rounded-lg bg-teal-50 p-1.5 text-teal-700 dark:bg-teal-900/40 dark:text-teal-300">
-                  <Bot size={20} aria-hidden="true" />
+          <div className={`${isCompactMobile ? 'px-3 py-2' : 'p-4'} border-b border-teal-100 dark:border-teal-900/60 bg-white dark:bg-neutral-800 shrink-0`}>
+            <div className={`flex items-center justify-between ${isCompactMobile ? '' : 'mb-1'}`}>
+              <h2 className={`flex items-center gap-2 font-bold text-gray-900 dark:text-gray-100 ${isCompactMobile ? 'text-sm' : 'text-lg'}`}>
+                <span className={`rounded-lg bg-teal-50 text-teal-700 dark:bg-teal-900/40 dark:text-teal-300 ${isCompactMobile ? 'p-1' : 'p-1.5'}`}>
+                  <Bot size={isCompactMobile ? 16 : 20} aria-hidden="true" />
                 </span>
                 AI Assistant
               </h2>
@@ -550,6 +596,8 @@ const ChatSidebar: React.FC<{ sourceDesignId?: string; sourceDesignName?: string
                 <X size={20} aria-hidden="true" />
               </button>
             </div>
+            {!isCompactMobile && (
+            <>
             <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">
               Ask me anything about system designs or generate visual architectures!
             </p>
@@ -622,12 +670,14 @@ const ChatSidebar: React.FC<{ sourceDesignId?: string; sourceDesignName?: string
                 </div>
               </>
             )}
+            </>
+            )}
           </div>
         )}
 
         {/* Messages Container */}
         {isExpanded && (
-          <div className="flex-1 overflow-y-auto p-4 space-y-4">
+          <div className="flex-1 min-h-0 overflow-y-auto p-4 space-y-4">
             {messages.length === 0 ? (
               <div className="flex items-center justify-center h-full text-center px-4">
                 <div>
@@ -767,7 +817,7 @@ const ChatSidebar: React.FC<{ sourceDesignId?: string; sourceDesignName?: string
 
         {/* Input Area - Fixed at bottom */}
         {isExpanded && (
-          <div className="p-3 md:p-4 border-t border-teal-100 dark:border-teal-900/60 bg-white dark:bg-neutral-800 shrink-0">
+          <div className="px-3 pt-2 pb-[max(0.75rem,env(safe-area-inset-bottom))] md:p-4 border-t border-teal-100 dark:border-teal-900/60 bg-white dark:bg-neutral-800 shrink-0">
             <form
               onSubmit={handleSubmit}
               onDragEnter={handleAttachmentDragOver}
@@ -781,6 +831,7 @@ const ChatSidebar: React.FC<{ sourceDesignId?: string; sourceDesignName?: string
               aria-label="Chat composer"
               className={`flex flex-col gap-2 ${isDraggingAttachment ? 'rounded-xl outline outline-2 outline-offset-4 outline-sky-500 bg-sky-50 dark:bg-sky-950' : ''}`}
             >
+              <div className={`${isCompactMobile ? 'max-h-20' : 'max-h-48 md:max-h-64'} overflow-y-auto space-y-2 empty:hidden`}>
               {isDraggingAttachment && (
                 <p role="status" className="text-sm text-sky-700 dark:text-sky-300">
                   Drop one image or PDF here
@@ -945,6 +996,7 @@ const ChatSidebar: React.FC<{ sourceDesignId?: string; sourceDesignName?: string
               )}
               {contextNotice && <p role="status" className="text-xs text-amber-700 dark:text-amber-300">{contextNotice}</p>}
               {attachmentError && <p role="alert" className="text-xs text-red-600 dark:text-red-400">{attachmentError}</p>}
+              </div>
               <div className="flex gap-2">
                 <button
                   type="button"
@@ -965,8 +1017,8 @@ const ChatSidebar: React.FC<{ sourceDesignId?: string; sourceDesignName?: string
                   onChange={(e) => setInputValue(e.target.value)}
                   onKeyDown={handleKeyDown}
                   placeholder="Ask a question or describe a system design..."
-                  rows={2}
-                  className="min-w-0 flex-1 px-3 py-2 text-base bg-gray-50 dark:bg-neutral-900 border border-gray-200 dark:border-neutral-600 rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-500 dark:focus-visible:ring-teal-400 resize-none text-gray-900 dark:text-gray-100 placeholder-gray-400 dark:placeholder-gray-500"
+                  rows={1}
+                  className="min-w-0 flex-1 min-h-[44px] md:min-h-[60px] px-3 py-2 text-base bg-gray-50 dark:bg-neutral-900 border border-gray-200 dark:border-neutral-600 rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-500 dark:focus-visible:ring-teal-400 resize-none text-gray-900 dark:text-gray-100 placeholder-gray-400 dark:placeholder-gray-500"
                   disabled={isBusy}
                   maxLength={attachment ? MAX_ATTACHMENT_PROMPT_LENGTH : undefined}
                   style={{ 
@@ -976,25 +1028,24 @@ const ChatSidebar: React.FC<{ sourceDesignId?: string; sourceDesignName?: string
                   }}
                 />
               </div>
-              <div className="flex flex-col gap-2">
-                <div className="flex gap-2">
-                  <button
-                    type="submit"
-                    disabled={(!inputValue.trim() && !attachment) || isBusy}
-                    className="flex-1 flex items-center justify-center gap-1 px-3 md:px-4 py-2 bg-teal-700 hover:bg-teal-800 text-white text-sm font-medium rounded-xl transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-500 focus-visible:ring-offset-2 dark:focus-visible:ring-offset-neutral-800 disabled:opacity-50 disabled:cursor-not-allowed"
-                  >
-                    <Send size={18} aria-hidden="true" />
-                    <span>Chat</span>
-                  </button>
-                </div>
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="submit"
+                  disabled={(!inputValue.trim() && !attachment) || isBusy}
+                  className="flex items-center justify-center gap-1.5 px-3 py-2.5 md:py-2 bg-teal-700 hover:bg-teal-800 text-white text-sm font-medium rounded-xl transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-500 focus-visible:ring-offset-2 dark:focus-visible:ring-offset-neutral-800 disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap"
+                >
+                  <Send size={16} aria-hidden="true" />
+                  <span>Chat</span>
+                </button>
                 <button
                   type="button"
+                  data-testid="generate-design-btn"
                   onClick={handleGenerateDesign}
                   disabled={!inputValue.trim() || isBusy || Boolean(attachment)}
-                  className="w-full flex items-center justify-center gap-1 px-3 md:px-4 py-2 bg-sky-700 hover:bg-sky-800 text-white text-sm font-medium rounded-xl transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 focus-visible:ring-offset-2 dark:focus-visible:ring-offset-neutral-800 disabled:opacity-50 disabled:cursor-not-allowed"
+                  className="flex items-center justify-center gap-1.5 px-3 py-2.5 md:py-2 bg-sky-700 hover:bg-sky-800 text-white text-sm font-medium rounded-xl transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 focus-visible:ring-offset-2 dark:focus-visible:ring-offset-neutral-800 disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap"
                 >
-                  <Sparkles size={18} aria-hidden="true" />
-                  <span>{refineAsNewDraft && isDesignId(sourceDesignId) ? 'Refine as new draft' : 'Generate Design'}</span>
+                  <Sparkles size={16} aria-hidden="true" />
+                  <span>{refineAsNewDraft && isDesignId(sourceDesignId) ? 'Refine Draft' : 'Generate Design'}</span>
                 </button>
               </div>
             </form>
