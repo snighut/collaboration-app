@@ -76,3 +76,12 @@ Focused, network-mocked checks:
 node --test tests/design-access.test.mjs tests/generate-design.test.mjs tests/design-generation-stream.test.mjs tests/chat-stream.test.mjs tests/chat-attachments.test.mjs
 npx tsc --noEmit --incremental false
 ```
+
+## Non-regression evaluation standard
+
+Any significant change to non-deterministic components (planner/validator prompts,
+RAG corpus/retrieval, inference models, or generation orchestration) must be
+evaluated across multiple domains and recorded in
+[DESIGN_GENERATION_EVALS.md](./DESIGN_GENERATION_EVALS.md) with exact prompt,
+model/corpus/`llm-service` versions, durations, critical-check pass/fail, and
+independent rubric scores to verify improvement rather than silent regression.
