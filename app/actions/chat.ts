@@ -8,7 +8,7 @@ interface Message {
   content: string;
 }
 
-type ChatProvider = 'openai' | 'qwen';
+type ChatProvider = 'openai' | 'qwen' | 'gemini';
 
 // Streaming server action for the selected chat provider.
 export async function askMistral(

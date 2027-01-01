@@ -54,7 +54,10 @@ const ChatSidebar: React.FC<{ sourceDesignId?: string; sourceDesignName?: string
   const [isDraggingAttachment, setIsDraggingAttachment] = useState(false);
   const [contextNotice, setContextNotice] = useState('');
   const [isInfoExpanded, setIsInfoExpanded] = useState(false);
-  const [useQwen, setUseQwen] = useState(true);
+  const [useLocalQwenPreference, setUseLocalQwenPreference] = useState(false);
+  const isSignedIn = Boolean(session?.access_token);
+  const effectiveUseQwen = !isSignedIn || useLocalQwenPreference || Boolean(attachment);
+  const chatProvider: 'qwen' | 'gemini' = effectiveUseQwen ? 'qwen' : 'gemini';
   const [includeDesignContext, setIncludeDesignContext] = useState(true);
   const [mobileViewport, setMobileViewport] = useState<{ top: number; height: number; keyboardOpen: boolean } | null>(null);
   const [selectedNodeName, setSelectedNodeName] = useState<string | null>(null);
@@ -215,7 +218,6 @@ const ChatSidebar: React.FC<{ sourceDesignId?: string; sourceDesignName?: string
     setAttachmentError(error || '');
     setAttachment(error ? null : files[0]);
     if (!error) {
-      setUseQwen(true);
       inputRef.current?.focus();
     }
   };
@@ -311,7 +313,7 @@ const ChatSidebar: React.FC<{ sourceDesignId?: string; sourceDesignName?: string
       source: 'chat',
       phase: attachment ? 'attachment-start' : 'start',
       status: 'info',
-      route: useQwen ? 'qwen' : 'openai',
+      route: chatProvider,
       ...(sourceDesignId ? { designId: sourceDesignId } : {}),
     });
 
@@ -335,7 +337,7 @@ const ChatSidebar: React.FC<{ sourceDesignId?: string; sourceDesignName?: string
       }
       const stream = await askMistral(
         userMessage.content,
-        useQwen ? 'qwen' : 'openai',
+        chatProvider,
         session?.access_token,
         context.history,
         hasLoadedDesign && includeDesignContext
@@ -353,7 +355,7 @@ const ChatSidebar: React.FC<{ sourceDesignId?: string; sourceDesignName?: string
           requireDone: true,
           onStatus: phase => {
             if (isCurrentConversation()) setChatPhase(phase);
-            recordCanvasDebugEvent({ source: 'chat', phase, status: 'info', route: useQwen ? 'qwen' : 'openai' });
+            recordCanvasDebugEvent({ source: 'chat', phase, status: 'info', route: chatProvider });
           },
         })) {
           if (!isCurrentConversation()) return;
@@ -378,7 +380,7 @@ const ChatSidebar: React.FC<{ sourceDesignId?: string; sourceDesignName?: string
         source: 'chat',
         phase: 'complete',
         status: 'ok',
-        route: useQwen ? 'qwen' : 'openai',
+        route: chatProvider,
         durationMs: Date.now() - chatStartedAt,
       });
       addReply(completion);
@@ -604,12 +606,15 @@ const ChatSidebar: React.FC<{ sourceDesignId?: string; sourceDesignName?: string
             <label className="mt-3 flex items-center gap-2 text-xs text-gray-700 dark:text-gray-300">
               <input
                 type="checkbox"
-                checked={useQwen}
-                disabled={isBusy || Boolean(attachment)}
-                onChange={(event) => setUseQwen(event.target.checked)}
+                checked={effectiveUseQwen}
+                disabled={isBusy || Boolean(attachment) || !isSignedIn}
+                onChange={(event) => setUseLocalQwenPreference(event.target.checked)}
                 className="h-4 w-4 rounded border-gray-300 accent-teal-700 focus-visible:ring-2 focus-visible:ring-teal-500"
               />
-              <span>Use local Qwen for Chat</span>
+              <span>
+                Use local Qwen for Chat
+                {!isSignedIn ? ' (sign in for Gemini)' : !effectiveUseQwen ? ' — using Gemini' : ''}
+              </span>
             </label>
             {hasLoadedDesign && (
               <div className="mt-2 space-y-1.5">
