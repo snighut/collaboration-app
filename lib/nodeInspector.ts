@@ -257,7 +257,9 @@ export function extractNodeDetails(
   const pros = Array.from(
     new Set([
       ...explicitPros,
-      ...mechanisms.map((m) => `Implements ${m}`),
+      ...mechanisms
+        .filter((m) => !/^(cost|latency):/i.test(m))
+        .map((m) => `Implements ${m}`),
       ...(typeGuidance?.pros ?? ['Clean separation of architectural responsibility']),
     ]),
   ).slice(0, 5);

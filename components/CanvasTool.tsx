@@ -15,6 +15,11 @@ import ArchitectureReviewDrawer, { type ReviewDrawerTab } from './ArchitectureRe
 import dynamic from 'next/dynamic';
 import FlowEditorDrawer from './FlowEditorDrawer';
 import { recordCanvasDebugEvent } from '../lib/canvasDebugTrace';
+import {
+  computeSmartNodePlacement,
+  type CanvasPatchProposal,
+  type LiveCanvasContext,
+} from '../lib/canvasCoBuild';
 import type { NodeRuntimeSpec } from '../lib/nodeInspector';
 import {
   extractCanvasFlows,
@@ -188,6 +193,41 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, onAcce
       }),
     );
   }, [activeName]);
+
+  // Broadcast live in-memory canvas state (even when unsaved / ground zero) so Chat co-builder stays synced
+  const liveCanvasRef = useRef<LiveCanvasContext>({ nodes: [], connections: [] });
+  useEffect(() => {
+    const liveCanvas: LiveCanvasContext = {
+      ...(canvasState.name ? { name: canvasState.name } : {}),
+      nodes: canvasState.objects.slice(0, 40).map((o) => ({
+        name: o.name,
+        ...(o.displayName ? { displayName: o.displayName } : {}),
+        type: o.type,
+        ...(typeof o.context?.purpose === 'string' && o.context.purpose.trim()
+          ? { purpose: o.context.purpose.trim().slice(0, 240) }
+          : {}),
+      })),
+      connections: canvasState.connections.slice(0, 80).map((c) => {
+        const { from, to } = getConnectionEndpoints(c);
+        return { from, to, ...(c.name ? { label: c.name } : {}) };
+      }),
+      ...(activeName ? { selectedNodeName: activeName } : {}),
+    };
+    liveCanvasRef.current = liveCanvas;
+    window.dispatchEvent(
+      new CustomEvent('nighutlabs:live-canvas', { detail: liveCanvas }),
+    );
+  }, [canvasState.name, canvasState.objects, canvasState.connections, activeName]);
+
+  useEffect(() => {
+    const handleRequestLiveCanvas = () => {
+      window.dispatchEvent(
+        new CustomEvent('nighutlabs:live-canvas', { detail: liveCanvasRef.current }),
+      );
+    };
+    window.addEventListener('nighutlabs:request-live-canvas', handleRequestLiveCanvas);
+    return () => window.removeEventListener('nighutlabs:request-live-canvas', handleRequestLiveCanvas);
+  }, []);
   const [activeConnectionIndex, setActiveConnectionIndex] = useState<number | null>(null);
   const [hoveredConnectionIndex, setHoveredConnectionIndex] = useState<number | null>(null);
   const [editingConnectionIndex, setEditingConnectionIndex] = useState<number | null>(null);
@@ -1533,10 +1573,18 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, onAcce
     const contentWidth = Math.max(1, maxX - minX);
     const contentHeight = Math.max(1, maxY - minY);
     const leftInset = getDesktopLeftInset();
+    const chatSidebarEl =
+      typeof document !== 'undefined'
+        ? (document.querySelector('[data-testid="chat-sidebar-container"]') as HTMLElement | null)
+        : null;
+    const rightInset =
+      chatSidebarEl && stageW >= 768 && chatSidebarEl.offsetWidth > 40
+        ? chatSidebarEl.offsetWidth + 16
+        : 0;
     const padX = 56;
     const topPad = 84;
     const bottomPad = 96;
-    const availW = Math.max(200, stageW - leftInset - padX * 2);
+    const availW = Math.max(200, stageW - leftInset - rightInset - padX * 2);
     const availH = Math.max(200, stageH - topPad - bottomPad);
     const fitScale = Math.max(
       SCALE_MIN,
@@ -1544,7 +1592,7 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, onAcce
     );
     const nextScale = fitScale;
     const centeredX =
-      leftInset + (stageW - leftInset - contentWidth * nextScale) / 2 - minX * nextScale;
+      leftInset + (stageW - leftInset - rightInset - contentWidth * nextScale) / 2 - minX * nextScale;
     const centeredY = topPad + (availH - contentHeight * nextScale) / 2 - minY * nextScale;
     const nextX = Math.max(leftInset + 32 - minX * nextScale, centeredX);
     const nextY = Math.max(topPad - minY * nextScale, centeredY);
@@ -1570,6 +1618,202 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, onAcce
   const resetZoom = () => {
     fitToViewport();
   };
+
+  // Apply 1-component-at-a-time co-build patch proposals dispatched from ChatSidebar
+  const applyCoBuildPatchRef = useRef<(patch: CanvasPatchProposal) => void>(() => {});
+  applyCoBuildPatchRef.current = (patch: CanvasPatchProposal) => {
+    const removeNodeSet = new Set(
+      (patch.removeNodes || []).map((n) => n.trim().toLowerCase()).filter(Boolean),
+    );
+    const vacatedPositions: Array<{ x: number; y: number }> = [];
+    let removedNodeCount = 0;
+    let removedEdgeCount = 0;
+
+    let nextObjects: CanvasObject[] = [];
+    const removedExactNames = new Set<string>();
+    for (const obj of canvasState.objects) {
+      const matchesRemoval =
+        removeNodeSet.has(obj.name.toLowerCase()) ||
+        (obj.displayName && removeNodeSet.has(obj.displayName.toLowerCase()));
+      if (matchesRemoval) {
+        removedExactNames.add(obj.name);
+        vacatedPositions.push({ x: obj.x, y: obj.y });
+        removedNodeCount += 1;
+      } else {
+        nextObjects.push(obj);
+      }
+    }
+
+    const removeConnSpecs = patch.removeConnections || [];
+    let nextConnections: Connection[] = [];
+    for (const conn of canvasState.connections) {
+      const ep = getConnectionEndpoints(conn);
+      const touchesRemovedNode = removedExactNames.has(ep.from) || removedExactNames.has(ep.to);
+      const matchesExplicitRemove = removeConnSpecs.some(
+        (rc) =>
+          rc.from.toLowerCase() === ep.from.toLowerCase() &&
+          rc.to.toLowerCase() === ep.to.toLowerCase(),
+      );
+      if (touchesRemovedNode || matchesExplicitRemove) {
+        removedEdgeCount += 1;
+      } else {
+        nextConnections.push(conn);
+      }
+    }
+
+    const existingByName = new Map(nextObjects.map((o) => [o.name, o]));
+    let addedNodeCount = 0;
+    let addedEdgeCount = 0;
+    let lastAddedName: string | null = null;
+
+    const allPlannedEdges = [
+      ...nextConnections.map((c) => getConnectionEndpoints(c)),
+      ...patch.addConnections.map((c) => ({ from: c.from, to: c.to })),
+    ];
+
+    let maxZ = nextObjects.reduce((m, o) => Math.max(m, o.zIndex || 0), 0);
+
+    for (const nodeSpec of patch.addNodes) {
+      const existing = existingByName.get(nodeSpec.name);
+      const mechanisms = [
+        ...(nodeSpec.costNote ? [`Cost: ${nodeSpec.costNote}`] : []),
+        ...(nodeSpec.latencyNote ? [`Latency: ${nodeSpec.latencyNote}`] : []),
+      ];
+      const nextContext: Record<string, unknown> = {
+        ...(existing?.context && typeof existing.context === 'object' ? existing.context : {}),
+        ...(nodeSpec.purpose ? { purpose: nodeSpec.purpose } : {}),
+        ...(nodeSpec.pros ? { pros: nodeSpec.pros } : {}),
+        ...(nodeSpec.cons ? { cons: nodeSpec.cons } : {}),
+        ...(mechanisms.length > 0 ? { mechanisms } : {}),
+      };
+
+      if (existing) {
+        const idx = nextObjects.findIndex((o) => o.name === existing.name);
+        if (idx >= 0) {
+          nextObjects[idx] = {
+            ...existing,
+            displayName: nodeSpec.displayName || existing.displayName,
+            context: nextContext,
+          };
+          existingByName.set(existing.name, nextObjects[idx]);
+          lastAddedName = existing.name;
+        }
+        continue;
+      }
+
+      // If this patch is swapping out a removed node, reuse its vacated spot when collision-free
+      const vacated = vacatedPositions.shift();
+      const pos = vacated ?? computeSmartNodePlacement(nextObjects, nodeSpec.name, allPlannedEdges, 120, 80);
+      const newObj: CanvasObject = {
+        name: nodeSpec.name,
+        displayName: nodeSpec.displayName || nodeSpec.name,
+        content: nodeSpec.displayName || nodeSpec.name,
+        type: nodeSpec.type,
+        x: pos.x,
+        y: pos.y,
+        width: 120,
+        height: 80,
+        zIndex: ++maxZ,
+        context: nextContext,
+      };
+      nextObjects.push(newObj);
+      existingByName.set(newObj.name, newObj);
+      addedNodeCount += 1;
+      lastAddedName = newObj.name;
+    }
+
+    const resolveNode = (ref: string): CanvasObject | undefined => {
+      const exact = existingByName.get(ref);
+      if (exact) return exact;
+      const lower = ref.trim().toLowerCase();
+      return nextObjects.find(
+        (o) =>
+          o.name.toLowerCase() === lower ||
+          (o.displayName && o.displayName.trim().toLowerCase() === lower),
+      );
+    };
+
+    for (const edgeSpec of patch.addConnections) {
+      const src = resolveNode(edgeSpec.from);
+      const dst = resolveNode(edgeSpec.to);
+      if (!src || !dst || src.name === dst.name) continue;
+      const alreadyExists = nextConnections.some((c) => {
+        const ep = getConnectionEndpoints(c);
+        return ep.from === src.name && ep.to === dst.name && (c.name || '') === edgeSpec.label;
+      });
+      if (alreadyExists) continue;
+
+      const connType = edgeSpec.connectionType as unknown as ConnectionType;
+      const typeDef = getConnectionTypeDefinition(connType);
+      const defaultStyle = typeDef?.defaultStyle;
+      const defaultData = getDefaultConnectionData(connType);
+      const anchors = findOptimalAnchors(src, dst);
+
+      nextConnections.push({
+        name: edgeSpec.label || `${src.displayName || src.name} → ${dst.displayName || dst.name}`,
+        connectionType: connType,
+        connectionData: defaultData,
+        from: src.name,
+        to: dst.name,
+        fromPoint: anchors.fromPoint,
+        toPoint: anchors.toPoint,
+        uidata: {
+          borderColor: defaultStyle?.borderColor || '#4ECDC4',
+          borderThickness: defaultStyle?.borderThickness || 2,
+          borderStyle: defaultStyle?.borderStyle || 'solid',
+          arrowType: defaultStyle?.arrowType,
+          linePattern: forceLinePattern || 'orthogonal',
+        },
+      });
+      addedEdgeCount += 1;
+    }
+
+    dispatch({
+      type: 'SET_STATE',
+      payload: {
+        objects: nextObjects,
+        connections: nextConnections,
+      },
+    });
+    setDataProvenance('dirty');
+    if (lastAddedName) {
+      setActiveName(lastAddedName);
+    } else if (activeName && removedExactNames.has(activeName)) {
+      setActiveName(null);
+    }
+    recordCanvasDebugEvent({
+      source: 'canvas',
+      phase: 'cobuild-apply',
+      status: 'ok',
+      detail: `+${addedNodeCount}/-${removedNodeCount} nodes, +${addedEdgeCount}/-${removedEdgeCount} edges (${patch.summary})`,
+    });
+    toast.success(
+      addedNodeCount > 0 || addedEdgeCount > 0 || removedNodeCount > 0 || removedEdgeCount > 0
+        ? `Applied: ${patch.summary}`
+        : `Updated existing node details: ${patch.summary}`,
+    );
+    setTimeout(() => {
+      fitToViewport();
+    }, 60);
+  };
+
+  useEffect(() => {
+    const handler = (event: Event) => {
+      const detail = (event as CustomEvent<CanvasPatchProposal>).detail;
+      if (
+        !detail ||
+        (!detail.addNodes?.length &&
+          !detail.addConnections?.length &&
+          !detail.removeNodes?.length &&
+          !detail.removeConnections?.length)
+      ) {
+        return;
+      }
+      applyCoBuildPatchRef.current(detail);
+    };
+    window.addEventListener('nighutlabs:apply-canvas-patch', handler as EventListener);
+    return () => window.removeEventListener('nighutlabs:apply-canvas-patch', handler as EventListener);
+  }, []);
 
   if (authLoading || loading || loadedCacheKey !== localCacheKey) {
     return (

@@ -1,0 +1,308 @@
+import type { AssetType, CanvasObject } from '../types';
+import { ARCHITECTURE_COMPONENTS } from '../constants';
+
+export interface LiveCanvasContext {
+  name?: string;
+  nodes: Array<{
+    name: string;
+    displayName?: string;
+    type: string;
+    purpose?: string;
+  }>;
+  connections: Array<{
+    from: string;
+    to: string;
+    label?: string;
+  }>;
+  selectedNodeName?: string;
+}
+
+export interface CanvasPatchNode {
+  name: string;
+  displayName: string;
+  type: AssetType;
+  purpose?: string;
+  pros?: string[];
+  cons?: string[];
+  costNote?: string;
+  latencyNote?: string;
+}
+
+export interface CanvasPatchConnection {
+  from: string;
+  to: string;
+  label: string;
+  connectionType: 'synchronous_call' | 'asynchronous_call' | 'event_flow' | 'bidirectional';
+}
+
+export interface CanvasPatchRemoveConnection {
+  from: string;
+  to: string;
+}
+
+export interface CanvasPatchProposal {
+  summary: string;
+  addNodes: CanvasPatchNode[];
+  addConnections: CanvasPatchConnection[];
+  removeNodes?: string[];
+  removeConnections?: CanvasPatchRemoveConnection[];
+}
+
+export interface ParsedCoBuildReply {
+  displayText: string;
+  patch: CanvasPatchProposal | null;
+  hasPendingPatchFence: boolean;
+}
+
+const VALID_ARCH_TYPES = new Set<string>(Object.keys(ARCHITECTURE_COMPONENTS));
+const VALID_CONN_TYPES = new Set<CanvasPatchConnection['connectionType']>([
+  'synchronous_call',
+  'asynchronous_call',
+  'event_flow',
+  'bidirectional',
+]);
+
+function cleanShortString(value: unknown, maxLen: number): string | undefined {
+  if (typeof value !== 'string') return undefined;
+  const trimmed = value.trim();
+  if (!trimmed) return undefined;
+  return trimmed.length > maxLen ? `${trimmed.slice(0, maxLen - 1)}…` : trimmed;
+}
+
+function cleanStringList(value: unknown, maxItems = 4, maxLen = 180): string[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const items = value
+    .map((v) => cleanShortString(v, maxLen))
+    .filter((v): v is string => Boolean(v))
+    .slice(0, maxItems);
+  return items.length > 0 ? items : undefined;
+}
+
+function sanitizeNodeName(raw: unknown, fallbackIndex: number): string {
+  const s = typeof raw === 'string' ? raw.trim().replace(/[^a-zA-Z0-9_-]/g, '') : '';
+  return s ? s.slice(0, 60) : `Component${fallbackIndex + 1}`;
+}
+
+function normalizeAssetType(raw: unknown): AssetType {
+  const s = typeof raw === 'string' ? raw.trim().toLowerCase() : '';
+  if (VALID_ARCH_TYPES.has(s)) return s as AssetType;
+  if (s.includes('gateway') || s.includes('envoy') || s.includes('kong')) return 'api-gateway';
+  if (s.includes('redis') || s.includes('memcached') || s.includes('cache')) return 'cache';
+  if (s.includes('db') || s.includes('postgres') || s.includes('dynamo') || s.includes('sql')) return 'database';
+  if (s.includes('kafka') || s.includes('sqs') || s.includes('rabbit') || s.includes('queue')) return 'message-queue';
+  if (s.includes('lb') || s.includes('balancer')) return 'load-balancer';
+  if (s.includes('s3') || s.includes('r2') || s.includes('blob') || s.includes('storage')) return 'storage';
+  if (s.includes('cdn') || s.includes('cloudfront') || s.includes('cloudflare')) return 'cdn';
+  if (s.includes('web') || s.includes('browser') || s.includes('frontend')) return 'web-app';
+  if (s.includes('mobile') || s.includes('ios') || s.includes('android')) return 'mobile-app';
+  if (s.includes('monitor') || s.includes('prometheus') || s.includes('grafana')) return 'monitor';
+  return 'microservice';
+}
+
+function normalizeConnectionType(raw: unknown): CanvasPatchConnection['connectionType'] {
+  const s = typeof raw === 'string' ? raw.trim().toLowerCase() : '';
+  if (VALID_CONN_TYPES.has(s as CanvasPatchConnection['connectionType'])) {
+    return s as CanvasPatchConnection['connectionType'];
+  }
+  if (s.includes('event') || s.includes('pub') || s.includes('stream')) return 'event_flow';
+  if (s.includes('async')) return 'asynchronous_call';
+  if (s.includes('bi') || s.includes('ws') || s.includes('duplex')) return 'bidirectional';
+  return 'synchronous_call';
+}
+
+function validatePatchObject(raw: unknown): CanvasPatchProposal | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const obj = raw as Record<string, unknown>;
+
+  const rawNodes = Array.isArray(obj.addNodes) ? obj.addNodes : [];
+  const addNodes: CanvasPatchNode[] = [];
+  const seenNames = new Set<string>();
+
+  for (let i = 0; i < Math.min(rawNodes.length, 6); i++) {
+    const item = rawNodes[i];
+    if (!item || typeof item !== 'object') continue;
+    const rec = item as Record<string, unknown>;
+    const name = sanitizeNodeName(rec.name ?? rec.displayName, i);
+    if (seenNames.has(name)) continue;
+    seenNames.add(name);
+    const displayName = cleanShortString(rec.displayName, 80) || name;
+    addNodes.push({
+      name,
+      displayName,
+      type: normalizeAssetType(rec.type),
+      ...(cleanShortString(rec.purpose, 240) ? { purpose: cleanShortString(rec.purpose, 240) } : {}),
+      ...(cleanStringList(rec.pros) ? { pros: cleanStringList(rec.pros) } : {}),
+      ...(cleanStringList(rec.cons) ? { cons: cleanStringList(rec.cons) } : {}),
+      ...(cleanShortString(rec.costNote, 180) ? { costNote: cleanShortString(rec.costNote, 180) } : {}),
+      ...(cleanShortString(rec.latencyNote, 180) ? { latencyNote: cleanShortString(rec.latencyNote, 180) } : {}),
+    });
+  }
+
+  const rawConns = Array.isArray(obj.addConnections) ? obj.addConnections : [];
+  const addConnections: CanvasPatchConnection[] = [];
+  for (let i = 0; i < Math.min(rawConns.length, 12); i++) {
+    const item = rawConns[i];
+    if (!item || typeof item !== 'object') continue;
+    const rec = item as Record<string, unknown>;
+    const from = cleanShortString(rec.from, 80);
+    const to = cleanShortString(rec.to, 80);
+    if (!from || !to || from === to) continue;
+    addConnections.push({
+      from,
+      to,
+      label: cleanShortString(rec.label, 120) || 'Calls',
+      connectionType: normalizeConnectionType(rec.connectionType),
+    });
+  }
+
+  const rawRemoveNodes = Array.isArray(obj.removeNodes) ? obj.removeNodes : [];
+  const removeNodes = Array.from(
+    new Set(
+      rawRemoveNodes
+        .slice(0, 6)
+        .map((v) => cleanShortString(v, 80))
+        .filter((v): v is string => Boolean(v)),
+    ),
+  );
+
+  const rawRemoveConns = Array.isArray(obj.removeConnections) ? obj.removeConnections : [];
+  const removeConnections: CanvasPatchRemoveConnection[] = [];
+  for (let i = 0; i < Math.min(rawRemoveConns.length, 12); i++) {
+    const item = rawRemoveConns[i];
+    if (!item || typeof item !== 'object') continue;
+    const rec = item as Record<string, unknown>;
+    const from = cleanShortString(rec.from, 80);
+    const to = cleanShortString(rec.to, 80);
+    if (!from || !to || from === to) continue;
+    removeConnections.push({ from, to });
+  }
+
+  if (
+    addNodes.length === 0 &&
+    addConnections.length === 0 &&
+    removeNodes.length === 0 &&
+    removeConnections.length === 0
+  ) {
+    return null;
+  }
+
+  const defaultSummary =
+    removeNodes.length > 0 && addNodes.length > 0
+      ? `Replace ${removeNodes.join(', ')} with ${addNodes.map((n) => n.displayName).join(' + ')}`
+      : removeNodes.length > 0
+        ? `Remove ${removeNodes.join(', ')}`
+        : addNodes.length > 0
+          ? `Add ${addNodes.map((n) => n.displayName).join(' + ')}`
+          : addConnections.length > 0
+            ? `Connect ${addConnections[0].from} → ${addConnections[0].to}`
+            : `Disconnect ${removeConnections[0].from} → ${removeConnections[0].to}`;
+
+  return {
+    summary: cleanShortString(obj.summary, 140) || defaultSummary,
+    addNodes,
+    addConnections,
+    ...(removeNodes.length > 0 ? { removeNodes } : {}),
+    ...(removeConnections.length > 0 ? { removeConnections } : {}),
+  };
+}
+
+/**
+ * Extracts and validates an optional ```canvas-patch JSON block from a Chat reply,
+ * stripping raw JSON cleanly from the visible prose (including incomplete trailing fences while streaming).
+ */
+export function extractCanvasPatchFromReply(content: string): ParsedCoBuildReply {
+  if (!content) {
+    return { displayText: '', patch: null, hasPendingPatchFence: false };
+  }
+
+  // Match completed ```canvas-patch ... ``` fence
+  const closedRegex = /```canvas-patch\s*\n([\s\S]*?)```/i;
+  const closedMatch = content.match(closedRegex);
+  if (closedMatch) {
+    let patch: CanvasPatchProposal | null = null;
+    try {
+      const parsed = JSON.parse(closedMatch[1].trim());
+      patch = validatePatchObject(parsed);
+    } catch {
+      patch = null;
+    }
+    const displayText = content.replace(closedRegex, '').replace(/\n{3,}/g, '\n\n').trim();
+    return { displayText, patch, hasPendingPatchFence: false };
+  }
+
+  // While streaming, hide an unclosed trailing ```canvas-patch block cleanly
+  const openIndex = content.search(/```canvas-patch\b/i);
+  if (openIndex >= 0) {
+    const displayText = content.slice(0, openIndex).replace(/\n{3,}/g, '\n\n').trim();
+    return { displayText, patch: null, hasPendingPatchFence: true };
+  }
+
+  return { displayText: content, patch: null, hasPendingPatchFence: false };
+}
+
+/**
+ * Computes a collision-free left-to-right canvas position for a newly applied co-build node,
+ * anchoring relative to its connected neighbor when present.
+ */
+export function computeSmartNodePlacement(
+  existingObjects: Array<Pick<CanvasObject, 'name' | 'x' | 'y' | 'width' | 'height'>>,
+  newNodeName: string,
+  connections: Array<{ from: string; to: string }>,
+  nodeWidth = 120,
+  nodeHeight = 80,
+): { x: number; y: number } {
+  const safeExisting = Array.isArray(existingObjects) ? existingObjects : [];
+  if (safeExisting.length === 0) {
+    return { x: 140, y: 220 };
+  }
+
+  const byName = new Map(safeExisting.map((o) => [o.name, o]));
+  const PAD_X = 36;
+  const PAD_Y = 36;
+
+  const overlapsAny = (x: number, y: number) =>
+    safeExisting.some((o) => {
+      const ow = o.width || 120;
+      const oh = o.height || 80;
+      return (
+        x < o.x + ow + PAD_X &&
+        x + nodeWidth + PAD_X > o.x &&
+        y < o.y + oh + PAD_Y &&
+        y + nodeHeight + PAD_Y > o.y
+      );
+    });
+
+  let anchorX: number;
+  let anchorY: number;
+
+  const incomingFrom = connections
+    .filter((c) => c.to === newNodeName && byName.has(c.from))
+    .map((c) => byName.get(c.from)!);
+  const outgoingTo = connections
+    .filter((c) => c.from === newNodeName && byName.has(c.to))
+    .map((c) => byName.get(c.to)!);
+
+  if (incomingFrom.length > 0) {
+    const src = incomingFrom[0];
+    anchorX = Math.round(src.x + (src.width || 120) + 160);
+    anchorY = Math.round(src.y);
+  } else if (outgoingTo.length > 0) {
+    const dst = outgoingTo[0];
+    anchorX = Math.max(40, Math.round(dst.x - nodeWidth - 160));
+    anchorY = Math.round(dst.y);
+  } else {
+    const rightmost = safeExisting.reduce((best, o) => (o.x > best.x ? o : best), safeExisting[0]);
+    anchorX = Math.round(rightmost.x + (rightmost.width || 120) + 160);
+    anchorY = Math.round(rightmost.y);
+  }
+
+  const yOffsets = [0, 140, -140, 280, -280, 420, -420];
+  for (const dy of yOffsets) {
+    const candidateY = Math.max(60, anchorY + dy);
+    if (!overlapsAny(anchorX, candidateY)) {
+      return { x: anchorX, y: candidateY };
+    }
+  }
+
+  return { x: anchorX + 180, y: Math.max(60, anchorY) };
+}

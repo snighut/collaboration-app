@@ -1,6 +1,7 @@
 'use server'
 
 import type { ChatHistoryMessage } from '../../lib/chatHistory';
+import type { LiveCanvasContext } from '../../lib/canvasCoBuild';
 import { DEFAULT_GENERATION_OPTIONS, type GenerateDesignOptions } from '../../lib/designGeneration';
 
 interface Message {
@@ -19,6 +20,8 @@ export async function askMistral(
   options?: {
     designId?: string;
     selectedNodeName?: string;
+    liveCanvas?: LiveCanvasContext;
+    coBuild?: boolean;
   },
 ) {
   // Use an env var that changes based on where the app is running
@@ -27,6 +30,8 @@ export async function askMistral(
   const body: Record<string, unknown> = { prompt, provider, history };
   if (options?.designId) body.designId = options.designId;
   if (options?.selectedNodeName) body.selectedNodeName = options.selectedNodeName;
+  if (options?.liveCanvas) body.liveCanvas = options.liveCanvas;
+  if (options?.coBuild) body.coBuild = true;
 
   const res = await fetch(`${LLM_SERVICE_URL}/api/v1/llm/stream`, {
     method: 'POST',

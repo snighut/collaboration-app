@@ -1,7 +1,7 @@
 'use client'
 
 import React, { useState, useRef, useEffect } from 'react';
-import { Send, Loader2, Bot, X, Sparkles, ExternalLink, Plus, FileImage, FileText, SlidersHorizontal } from 'lucide-react';
+import { Send, Loader2, Bot, X, Sparkles, ExternalLink, Plus, FileImage, FileText, SlidersHorizontal, Check, Layers } from 'lucide-react';
 import { askMistral } from '../app/actions/chat';
 import { useRouter } from 'next/navigation';
 import { useAuth } from './AuthProvider';
@@ -11,7 +11,12 @@ import { answerChatAttachment, MAX_ATTACHMENT_PROMPT_LENGTH, validateChatAttachm
 import { prepareChatHistory } from '../lib/chatHistory';
 import { recordCanvasDebugEvent } from '../lib/canvasDebugTrace';
 import {
-  DEFAULT_GENERATION_OPTIONS, DesignGenerationError, createDesignGenerationCancellation, generateDesignStream, generationMeetsQuality,
+  extractCanvasPatchFromReply,
+  type CanvasPatchProposal,
+  type LiveCanvasContext,
+} from '../lib/canvasCoBuild';
+import {
+  DEFAULT_GENERATION_OPTIONS, DesignGenerationError, clearSavedDraft, createDesignGenerationCancellation, generateDesignStream, generationMeetsQuality,
   isDesignId, persistSavedDraft, prepareDesignHistory, recoverSavedDraft,
   type DesignGenerationProgress, type DesignGenerationResult, type GenerationStopState, type SavedDesignDraft,
 } from '../lib/designGeneration';
@@ -53,12 +58,14 @@ const ChatSidebar: React.FC<{ sourceDesignId?: string; sourceDesignName?: string
   const [attachmentError, setAttachmentError] = useState('');
   const [isDraggingAttachment, setIsDraggingAttachment] = useState(false);
   const [contextNotice, setContextNotice] = useState('');
-  const [isInfoExpanded, setIsInfoExpanded] = useState(false);
   const [useLocalQwenPreference, setUseLocalQwenPreference] = useState(false);
   const isSignedIn = Boolean(session?.access_token);
   const effectiveUseQwen = !isSignedIn || useLocalQwenPreference || Boolean(attachment);
   const chatProvider: 'qwen' | 'gemini' = effectiveUseQwen ? 'qwen' : 'gemini';
   const [includeDesignContext, setIncludeDesignContext] = useState(true);
+  const [coBuildMode, setCoBuildMode] = useState(true);
+  const [liveCanvas, setLiveCanvas] = useState<LiveCanvasContext>({ nodes: [], connections: [] });
+  const [appliedPatchIds, setAppliedPatchIds] = useState<Record<string, boolean>>({});
   const [mobileViewport, setMobileViewport] = useState<{ top: number; height: number; keyboardOpen: boolean } | null>(null);
   const [selectedNodeName, setSelectedNodeName] = useState<string | null>(null);
   const [showConstraints, setShowConstraints] = useState(false);
@@ -85,6 +92,13 @@ const ChatSidebar: React.FC<{ sourceDesignId?: string; sourceDesignName?: string
   const contextOwner = useRef(session?.user.id ?? null);
   const isBusy = isLoading || isGeneratingDesign;
 
+  const dismissSavedDraft = React.useCallback(() => {
+    setLastSavedDraft(null);
+    if (session?.user.id) {
+      clearSavedDraft(window.sessionStorage, session.user.id);
+    }
+  }, [session?.user.id]);
+
   const resetConversation = React.useCallback(() => {
     generationAbort.current?.abort();
     generationCancellation.current?.finish();
@@ -102,8 +116,9 @@ const ChatSidebar: React.FC<{ sourceDesignId?: string; sourceDesignName?: string
     setGenerationProgress(null);
     setGenerationNotice('');
     setGenerationStopState('idle');
+    dismissSavedDraft();
     if (fileInputRef.current) fileInputRef.current.value = '';
-  }, []);
+  }, [dismissSavedDraft]);
 
   useEffect(() => () => {
     conversationVersion.current += 1;
@@ -137,11 +152,20 @@ const ChatSidebar: React.FC<{ sourceDesignId?: string; sourceDesignName?: string
         : null;
       setSelectedNodeName(next);
     };
+    const handleLiveCanvas = (event: Event) => {
+      const detail = (event as CustomEvent<LiveCanvasContext>).detail;
+      if (detail && Array.isArray(detail.nodes) && Array.isArray(detail.connections)) {
+        setLiveCanvas(detail);
+      }
+    };
     window.addEventListener('nighutlabs:ask-ai', handleAskAIEvent as EventListener);
     window.addEventListener('nighutlabs:canvas-selection', handleCanvasSelection as EventListener);
+    window.addEventListener('nighutlabs:live-canvas', handleLiveCanvas as EventListener);
+    window.dispatchEvent(new CustomEvent('nighutlabs:request-live-canvas'));
     return () => {
       window.removeEventListener('nighutlabs:ask-ai', handleAskAIEvent as EventListener);
       window.removeEventListener('nighutlabs:canvas-selection', handleCanvasSelection as EventListener);
+      window.removeEventListener('nighutlabs:live-canvas', handleLiveCanvas as EventListener);
     };
   }, []);
   useEffect(() => {
@@ -289,7 +313,7 @@ const ChatSidebar: React.FC<{ sourceDesignId?: string; sourceDesignName?: string
     setStreamingCompletion('');
     setAttachmentError('');
     setContextNotice(context.droppedMessages
-      ? 'Earlier exchanges were omitted to fit the model context. They are still visible above.'
+      ? 'Older turns trimmed from model context.'
       : '');
 
     const addReply = (content: string) => {
@@ -340,12 +364,12 @@ const ChatSidebar: React.FC<{ sourceDesignId?: string; sourceDesignName?: string
         chatProvider,
         session?.access_token,
         context.history,
-        hasLoadedDesign && includeDesignContext
-          ? {
-              designId: sourceDesignId,
-              ...(selectedNodeName ? { selectedNodeName } : {}),
-            }
-          : undefined,
+        {
+          ...(hasLoadedDesign && includeDesignContext ? { designId: sourceDesignId } : {}),
+          ...(selectedNodeName ? { selectedNodeName } : {}),
+          ...(includeDesignContext ? { liveCanvas } : {}),
+          ...(coBuildMode ? { coBuild: true } : {}),
+        },
       );
       if (!stream) throw new Error('No stream returned');
       let completion = '';
@@ -508,9 +532,11 @@ const ChatSidebar: React.FC<{ sourceDesignId?: string; sourceDesignName?: string
         durationMs: Date.now() - genStartedAt,
         detail: `${result.metadata.componentsCount} nodes · ${result.metadata.connectionsCount} edges`,
       });
-      rememberDraft({ designId: result.designId, name: result.name, ...result.metadata });
+      // Completed generation already renders an inline Open draft button in the message bubble,
+      // so clear the transient recovery banner to avoid leaving a stale banner above the composer.
+      dismissSavedDraft();
       setGenerationNotice(cancellation.isStopRequested()
-        ? 'Generation finished before the stop took effect. The saved draft is available for review.' : '');
+        ? 'Generation finished before stop took effect — open the draft above.' : '');
       setInputValue('');
       setMessages(prev => [
         ...prev,
@@ -574,108 +600,93 @@ const ChatSidebar: React.FC<{ sourceDesignId?: string; sourceDesignName?: string
       >
         {/* Chat Header - Fixed at top */}
         {isExpanded && (
-          <div className={`${isCompactMobile ? 'px-3 py-2' : 'p-4'} border-b border-teal-100 dark:border-teal-900/60 bg-white dark:bg-neutral-800 shrink-0`}>
-            <div className={`flex items-center justify-between ${isCompactMobile ? '' : 'mb-1'}`}>
-              <h2 className={`flex items-center gap-2 font-bold text-gray-900 dark:text-gray-100 ${isCompactMobile ? 'text-sm' : 'text-lg'}`}>
-                <span className={`rounded-lg bg-teal-50 text-teal-700 dark:bg-teal-900/40 dark:text-teal-300 ${isCompactMobile ? 'p-1' : 'p-1.5'}`}>
-                  <Bot size={isCompactMobile ? 16 : 20} aria-hidden="true" />
+          <div className={`${isCompactMobile ? 'px-3 py-2' : 'px-3.5 py-2.5'} border-b border-teal-100 dark:border-teal-900/60 bg-white dark:bg-neutral-800 shrink-0`}>
+            <div className="flex items-center justify-between gap-2">
+              <h2 className={`flex items-center gap-2 font-bold text-gray-900 dark:text-gray-100 ${isCompactMobile ? 'text-sm' : 'text-base'}`}>
+                <span className="rounded-lg bg-teal-50 text-teal-700 dark:bg-teal-900/40 dark:text-teal-300 p-1">
+                  <Bot size={16} aria-hidden="true" />
                 </span>
                 AI Assistant
               </h2>
-              <button
-                type="button"
-                onClick={resetConversation}
-                disabled={isBusy}
-                className="rounded-lg px-2 py-1 text-xs text-teal-700 dark:text-teal-300 hover:bg-teal-50 dark:hover:bg-teal-900/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-500 disabled:opacity-50"
-              >
-                New chat
-              </button>
-              <button
-                onClick={() => setIsExpanded(false)}
-                className="p-1.5 hover:bg-sky-50 dark:hover:bg-sky-900/30 rounded-lg text-gray-500 dark:text-gray-400 hover:text-sky-700 dark:hover:text-sky-300 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500"
-                aria-label="Close AI chat"
-              >
-                <X size={20} aria-hidden="true" />
-              </button>
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={resetConversation}
+                  disabled={isBusy}
+                  className="rounded-lg px-2 py-1 text-xs text-teal-700 dark:text-teal-300 hover:bg-teal-50 dark:hover:bg-teal-900/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-500 disabled:opacity-50"
+                >
+                  New chat
+                </button>
+                <button
+                  onClick={() => setIsExpanded(false)}
+                  className="p-1.5 hover:bg-sky-50 dark:hover:bg-sky-900/30 rounded-lg text-gray-500 dark:text-gray-400 hover:text-sky-700 dark:hover:text-sky-300 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500"
+                  aria-label="Close AI chat"
+                >
+                  <X size={18} aria-hidden="true" />
+                </button>
+              </div>
             </div>
             {!isCompactMobile && (
-            <>
-            <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">
-              Ask me anything about system designs or generate visual architectures!
-            </p>
-            <label className="mt-3 flex items-center gap-2 text-xs text-gray-700 dark:text-gray-300">
-              <input
-                type="checkbox"
-                checked={effectiveUseQwen}
-                disabled={isBusy || Boolean(attachment) || !isSignedIn}
-                onChange={(event) => setUseLocalQwenPreference(event.target.checked)}
-                className="h-4 w-4 rounded border-gray-300 accent-teal-700 focus-visible:ring-2 focus-visible:ring-teal-500"
-              />
-              <span>
-                Use local Qwen for Chat
-                {!isSignedIn ? ' (sign in for Gemini)' : !effectiveUseQwen ? ' — using Gemini' : ''}
-              </span>
-            </label>
-            {hasLoadedDesign && (
-              <div className="mt-2 space-y-1.5">
-                <label className="flex items-center gap-2 text-xs text-gray-700 dark:text-gray-300">
-                  <input
-                    type="checkbox"
-                    checked={includeDesignContext}
-                    disabled={isBusy || Boolean(attachment)}
-                    onChange={(event) => setIncludeDesignContext(event.target.checked)}
-                    className="h-4 w-4 rounded border-gray-300 accent-teal-700 focus-visible:ring-2 focus-visible:ring-teal-500"
-                  />
-                  <span className="truncate">
-                    Include loaded design{sourceDesignName ? `: ${sourceDesignName}` : ' context'}
-                  </span>
-                </label>
-                {includeDesignContext && selectedNodeName && (
-                  <div className="flex items-center gap-1.5 pl-6 text-[11px] text-teal-700 dark:text-teal-300">
-                    <span className="truncate rounded-md bg-teal-50 dark:bg-teal-900/40 border border-teal-200 dark:border-teal-800 px-2 py-0.5">
-                      Focus node: {selectedNodeName}
+            <div className="mt-2 space-y-1.5">
+              <label className="flex items-center gap-2 text-xs text-gray-700 dark:text-gray-300">
+                <input
+                  type="checkbox"
+                  checked={effectiveUseQwen}
+                  disabled={isBusy || Boolean(attachment) || !isSignedIn}
+                  onChange={(event) => setUseLocalQwenPreference(event.target.checked)}
+                  className="h-3.5 w-3.5 rounded border-gray-300 accent-teal-700 focus-visible:ring-2 focus-visible:ring-teal-500"
+                />
+                <span>
+                  Use local Qwen
+                  {!isSignedIn ? ' (sign in for Gemini)' : !effectiveUseQwen ? ' · using Gemini' : ''}
+                </span>
+              </label>
+              <label className="flex items-center gap-2 text-xs text-gray-700 dark:text-gray-300">
+                <input
+                  type="checkbox"
+                  data-testid="cobuild-mode-checkbox"
+                  checked={coBuildMode}
+                  disabled={isBusy || Boolean(attachment)}
+                  onChange={(event) => setCoBuildMode(event.target.checked)}
+                  className="h-3.5 w-3.5 rounded border-gray-300 accent-sky-600 focus-visible:ring-2 focus-visible:ring-sky-500"
+                />
+                <span>
+                  Step-by-step co-build · {liveCanvas.nodes.length} on canvas
+                </span>
+              </label>
+              {hasLoadedDesign && (
+                <div className="space-y-1">
+                  <label className="flex items-center gap-2 text-xs text-gray-700 dark:text-gray-300">
+                    <input
+                      type="checkbox"
+                      checked={includeDesignContext}
+                      disabled={isBusy || Boolean(attachment)}
+                      onChange={(event) => setIncludeDesignContext(event.target.checked)}
+                      className="h-3.5 w-3.5 rounded border-gray-300 accent-teal-700 focus-visible:ring-2 focus-visible:ring-teal-500"
+                    />
+                    <span className="truncate">
+                      Loaded design{sourceDesignName ? `: ${sourceDesignName}` : ''}
                     </span>
-                    <button
-                      type="button"
-                      onClick={() => setSelectedNodeName(null)}
-                      disabled={isBusy}
-                      aria-label="Clear focused node"
-                      className="rounded p-0.5 text-gray-400 hover:text-gray-700 dark:hover:text-gray-200 disabled:opacity-50"
-                    >
-                      <X size={12} aria-hidden="true" />
-                    </button>
-                  </div>
-                )}
-              </div>
-            )}
-            <button
-              onClick={() => setIsInfoExpanded(!isInfoExpanded)}
-              aria-expanded={isInfoExpanded}
-              className="mt-3 rounded-sm text-xs text-sky-700 dark:text-sky-300 hover:text-sky-900 dark:hover:text-sky-200 flex items-center gap-1 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500"
-            >
-              <span>{isInfoExpanded ? '▼' : '▶'}</span>
-              <span>{isInfoExpanded ? 'Hide' : 'Show'} feature details</span>
-            </button>
-            {isInfoExpanded && (
-              <>
-                <div className="mt-3 p-3 bg-neutral-50 dark:bg-neutral-800 border border-teal-200 dark:border-teal-900 rounded-lg">
-                  <p className="text-xs text-gray-700 dark:text-gray-300 leading-relaxed">
-                    <span className="font-semibold text-teal-800 dark:text-teal-200">Chat</span> retrieves architecture references, then asks the selected model. References do not include private uploads.
-                  </p>
+                  </label>
+                  {includeDesignContext && selectedNodeName && (
+                    <div className="flex items-center gap-1.5 pl-5 text-[11px] text-teal-700 dark:text-teal-300">
+                      <span className="truncate rounded-md bg-teal-50 dark:bg-teal-900/40 border border-teal-200 dark:border-teal-800 px-2 py-0.5">
+                        Focus: {selectedNodeName}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setSelectedNodeName(null)}
+                        disabled={isBusy}
+                        aria-label="Clear focused node"
+                        className="rounded p-0.5 text-gray-400 hover:text-gray-700 dark:hover:text-gray-200 disabled:opacity-50"
+                      >
+                        <X size={12} aria-hidden="true" />
+                      </button>
+                    </div>
+                  )}
                 </div>
-                <div className="mt-2 p-3 bg-neutral-50 dark:bg-neutral-800 border border-sky-200 dark:border-sky-900 rounded-lg">
-                  <p className="text-xs text-gray-700 dark:text-gray-300 leading-relaxed">
-                    <span className="font-semibold text-sky-800 dark:text-sky-200">Generate Design</span> uses recent conversation requirements to save a new draft and check it against validation criteria. Requires sign-in. Validation is not a guarantee of production readiness.
-                  </p>
-                </div>
-                <div className="mt-2 p-3 bg-neutral-50 dark:bg-neutral-800 border border-amber-200 dark:border-amber-900 rounded-lg">
-                  <p className="text-xs text-gray-700 dark:text-gray-300 leading-relaxed">
-                    <span className="font-semibold text-amber-800 dark:text-amber-200">Attachments</span> use local Qwen to read PNG, JPEG, WebP images and PDFs. One file up to 10 MiB; PDFs may contain at most 4 pages. Files are not added to a knowledge base.
-                  </p>
-                </div>
-              </>
-            )}
-            </>
+              )}
+            </div>
             )}
           </div>
         )}
@@ -699,13 +710,28 @@ const ChatSidebar: React.FC<{ sourceDesignId?: string; sourceDesignName?: string
               </div>
             ) : (
               <>
-                {messages.map((message, idx) => (
+                {messages.map((message, idx) => {
+                  const parsedReply =
+                    message.role === 'assistant'
+                      ? extractCanvasPatchFromReply(message.content)
+                      : null;
+                  const visibleContent = parsedReply ? parsedReply.displayText : message.content;
+                  const patch = parsedReply?.patch ?? null;
+                  const isPatchApplied = Boolean(appliedPatchIds[message.id]);
+                  const handleApplyPatch = (proposal: CanvasPatchProposal) => {
+                    window.dispatchEvent(
+                      new CustomEvent('nighutlabs:apply-canvas-patch', { detail: proposal }),
+                    );
+                    setAppliedPatchIds((prev) => ({ ...prev, [message.id]: true }));
+                  };
+
+                  return (
                   <div
                     key={message.id}
                     className={`flex ${message.role === 'user' ? 'justify-end' : 'justify-start'}`}
                   >
                     <div
-                      className={`max-w-[85%] rounded-2xl px-4 py-2 ${
+                      className={`max-w-[88%] rounded-2xl px-4 py-2 ${
                         message.role === 'user'
                           ? 'bg-teal-700 text-white'
                           : 'bg-gray-100 dark:bg-neutral-700 text-gray-900 dark:text-gray-100'
@@ -717,12 +743,115 @@ const ChatSidebar: React.FC<{ sourceDesignId?: string; sourceDesignName?: string
                         </p>
                       )}
                       <p className="text-sm whitespace-pre-wrap break-words">
-                        {message.content}
+                        {visibleContent}
                         {/* If this is the last assistant message and streaming, append streamingCompletion */}
                         {idx === messages.length - 1 && isLoading && streamingCompletion && message.role === 'assistant' && (
-                          <span>{streamingCompletion}</span>
+                          <span>{extractCanvasPatchFromReply(streamingCompletion).displayText}</span>
                         )}
                       </p>
+                      {message.role === 'assistant' && patch && (
+                        <div
+                          data-testid="cobuild-patch-card"
+                          className="mt-3 rounded-xl border border-sky-200 dark:border-sky-800/80 bg-white dark:bg-neutral-800/90 p-2.5 space-y-2"
+                        >
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="flex items-center gap-1.5 min-w-0">
+                              <Layers size={13} className="text-sky-600 dark:text-sky-400 shrink-0" />
+                              <span className="text-xs font-semibold text-gray-900 dark:text-gray-100 leading-snug">
+                                {patch.summary}
+                              </span>
+                            </div>
+                          </div>
+                          <div className="flex flex-wrap gap-1 text-[10px] font-mono">
+                            {(() => {
+                              const labelFor = (ref: string) => {
+                                const fromPatch = patch.addNodes.find((n) => n.name === ref);
+                                if (fromPatch?.displayName) return fromPatch.displayName;
+                                const fromCanvas = liveCanvas?.nodes.find((n) => n.name === ref);
+                                return fromCanvas?.displayName || ref;
+                              };
+                              return (
+                                <>
+                                  {(patch.removeNodes || []).map((name) => (
+                                    <span
+                                      key={`rm-${name}`}
+                                      className="px-1.5 py-0.5 rounded bg-rose-50 dark:bg-rose-950/60 border border-rose-200 dark:border-rose-800 text-rose-800 dark:text-rose-200"
+                                    >
+                                      - Remove {labelFor(name)}
+                                    </span>
+                                  ))}
+                                  {(patch.removeConnections || []).map((c, ci) => (
+                                    <span
+                                      key={`rm-edge-${c.from}-${c.to}-${ci}`}
+                                      className="px-1.5 py-0.5 rounded bg-rose-50/70 dark:bg-rose-950/40 border border-rose-200/80 dark:border-rose-800/70 text-rose-700 dark:text-rose-300"
+                                    >
+                                      - {labelFor(c.from)} → {labelFor(c.to)}
+                                    </span>
+                                  ))}
+                                  {patch.addNodes.map((n) => (
+                                    <span
+                                      key={n.name}
+                                      className="px-1.5 py-0.5 rounded bg-sky-50 dark:bg-sky-950/60 border border-sky-200 dark:border-sky-800 text-sky-800 dark:text-sky-200"
+                                    >
+                                      + {n.displayName} ({n.type})
+                                    </span>
+                                  ))}
+                                  {patch.addConnections.map((c, ci) => (
+                                    <span
+                                      key={`${c.from}-${c.to}-${ci}`}
+                                      className="px-1.5 py-0.5 rounded bg-neutral-100 dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-700 text-neutral-700 dark:text-neutral-300"
+                                    >
+                                      {labelFor(c.from)} → {labelFor(c.to)}
+                                    </span>
+                                  ))}
+                                </>
+                              );
+                            })()}
+                          </div>
+                          {patch.addNodes.some((n) => n.costNote || n.latencyNote) && (
+                            <div className="text-[10px] text-gray-600 dark:text-gray-300 space-y-0.5 border-t border-gray-100 dark:border-neutral-700/70 pt-1.5">
+                              {patch.addNodes.map((n) =>
+                                n.costNote || n.latencyNote ? (
+                                  <div key={`meta-${n.name}`} className="leading-snug">
+                                    {n.costNote && (
+                                      <div>
+                                        <span className="font-semibold text-amber-700 dark:text-amber-300">Cost:</span> {n.costNote}
+                                      </div>
+                                    )}
+                                    {n.latencyNote && (
+                                      <div>
+                                        <span className="font-semibold text-teal-700 dark:text-teal-300">Latency:</span> {n.latencyNote}
+                                      </div>
+                                    )}
+                                  </div>
+                                ) : null,
+                              )}
+                            </div>
+                          )}
+                          <button
+                            type="button"
+                            data-testid="cobuild-apply-btn"
+                            onClick={() => handleApplyPatch(patch)}
+                            className={`w-full inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
+                              isPatchApplied
+                                ? 'bg-emerald-700/20 border border-emerald-600/60 text-emerald-700 dark:text-emerald-300'
+                                : 'bg-sky-700 hover:bg-sky-800 text-white'
+                            }`}
+                          >
+                            {isPatchApplied ? (
+                              <>
+                                <Check size={13} />
+                                <span>Applied to Canvas</span>
+                              </>
+                            ) : (
+                              <>
+                                <Plus size={13} />
+                                <span>Apply to Canvas</span>
+                              </>
+                            )}
+                          </button>
+                        </div>
+                      )}
                       {message.role === 'assistant' && message.generationResult && (
                         <div className="mt-3 rounded-lg border border-teal-200 dark:border-teal-900 bg-white/70 dark:bg-neutral-800/70 p-2.5">
                           <div className="text-xs text-gray-700 dark:text-gray-300 space-y-1">
@@ -785,15 +914,25 @@ const ChatSidebar: React.FC<{ sourceDesignId?: string; sourceDesignName?: string
                       </p>
                     </div>
                   </div>
-                ))}
+                  );
+                })}
                 {/* Show streaming completion as a new message if not yet added to messages */}
-                {isLoading && streamingCompletion && (
+                {isLoading && streamingCompletion && (() => {
+                  const parsedStreaming = extractCanvasPatchFromReply(streamingCompletion);
+                  return (
                   <div className="flex justify-start">
-                    <div className="max-w-[85%] rounded-2xl px-4 py-2 bg-gray-100 dark:bg-neutral-700 text-gray-900 dark:text-gray-100">
-                      <p className="text-sm whitespace-pre-wrap break-words">{streamingCompletion}</p>
+                    <div className="max-w-[88%] rounded-2xl px-4 py-2 bg-gray-100 dark:bg-neutral-700 text-gray-900 dark:text-gray-100">
+                      <p className="text-sm whitespace-pre-wrap break-words">{parsedStreaming.displayText}</p>
+                      {parsedStreaming.hasPendingPatchFence && (
+                        <div className="mt-2 inline-flex items-center gap-1.5 text-[11px] text-sky-700 dark:text-sky-300 font-medium">
+                          <Loader2 size={12} className="animate-spin" />
+                          <span>Preparing canvas step…</span>
+                        </div>
+                      )}
                     </div>
                   </div>
-                )}
+                  );
+                })()}
                 {isBusy && (
                   <div className="flex justify-start">
                     <div className="bg-gray-100 dark:bg-neutral-700 rounded-2xl px-4 py-3 flex items-center gap-2">
@@ -868,12 +1007,12 @@ const ChatSidebar: React.FC<{ sourceDesignId?: string; sourceDesignName?: string
                 </div>
               )}
               {isDesignId(sourceDesignId) && (
-                <label className="flex items-start gap-2 text-xs text-gray-700 dark:text-gray-300">
+                <label className="flex items-center gap-2 text-xs text-gray-700 dark:text-gray-300">
                   <input type="checkbox" checked={refineAsNewDraft} disabled={isBusy}
-                    onChange={event => setRefinementSourceId(event.target.checked ? sourceDesignId! : null)} className="mt-0.5 accent-teal-700 focus-visible:ring-2 focus-visible:ring-teal-500" />
-                  <span>
-                    Refine as new draft — copy the current saved design; keep the original unchanged.
-                    {selectedNodeName ? ` (Focused on ${selectedNodeName})` : ''}
+                    onChange={event => setRefinementSourceId(event.target.checked ? sourceDesignId! : null)} className="h-3.5 w-3.5 accent-teal-700 focus-visible:ring-2 focus-visible:ring-teal-500" />
+                  <span className="truncate">
+                    Refine as new draft (keeps original)
+                    {selectedNodeName ? ` · ${selectedNodeName}` : ''}
                   </span>
                 </label>
               )}
@@ -968,18 +1107,31 @@ const ChatSidebar: React.FC<{ sourceDesignId?: string; sourceDesignName?: string
                 </p>
               )}
               {generationNotice && <p role="status" className="text-xs text-amber-700 dark:text-amber-300">{generationNotice}</p>}
-              {lastSavedDraft && (
-                <div className="rounded-lg border border-sky-200 dark:border-sky-900 p-2 text-xs text-gray-700 dark:text-gray-300">
-                  <p>Last saved draft (review required): {lastSavedDraft.name}</p>
-                  <a
-                    className="rounded-sm text-sky-700 dark:text-sky-300 underline hover:text-sky-900 dark:hover:text-sky-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500"
-                    href={`/design?id=${lastSavedDraft.designId}`}
-                    target={isGeneratingDesign ? '_blank' : undefined}
-                    rel={isGeneratingDesign ? 'noopener noreferrer' : undefined}
-                  >
-                    {isGeneratingDesign ? 'Preview draft (new tab)' : 'Open draft'}
-                  </a>
-                  <p>Kept even if generation stops or disconnects. Available again in this tab after reload.</p>
+              {lastSavedDraft && (isGeneratingDesign || Boolean(generationNotice)) && (
+                <div className="flex items-center justify-between gap-2 rounded-lg border border-sky-200 dark:border-sky-900 bg-sky-50/50 dark:bg-sky-950/30 px-2.5 py-1.5 text-xs text-gray-700 dark:text-gray-300">
+                  <span className="truncate" title={lastSavedDraft.name}>
+                    Draft: <span className="font-medium">{lastSavedDraft.name}</span>
+                  </span>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <a
+                      className="rounded-sm font-medium text-sky-700 dark:text-sky-300 underline hover:text-sky-900 dark:hover:text-sky-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500"
+                      href={`/design?id=${lastSavedDraft.designId}`}
+                      target={isGeneratingDesign ? '_blank' : undefined}
+                      rel={isGeneratingDesign ? 'noopener noreferrer' : undefined}
+                    >
+                      {isGeneratingDesign ? 'Preview' : 'Open'}
+                    </a>
+                    {!isGeneratingDesign && (
+                      <button
+                        type="button"
+                        onClick={dismissSavedDraft}
+                        aria-label="Dismiss saved draft notice"
+                        className="rounded p-0.5 text-gray-400 hover:text-gray-700 dark:hover:text-gray-200"
+                      >
+                        <X size={13} aria-hidden="true" />
+                      </button>
+                    )}
+                  </div>
                 </div>
               )}
               {isGeneratingDesign && (
@@ -988,18 +1140,29 @@ const ChatSidebar: React.FC<{ sourceDesignId?: string; sourceDesignName?: string
                     setGenerationNotice('');
                     generationCancellation.current?.requestStop();
                   }} disabled={generationStopState !== 'idle'}
-                    className="rounded-lg border border-amber-300 dark:border-amber-800 px-3 py-2 text-sm text-amber-800 dark:text-amber-200 hover:bg-amber-50 dark:hover:bg-amber-900/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500 disabled:opacity-50">
+                    className="rounded-lg border border-amber-300 dark:border-amber-800 px-3 py-1.5 text-xs font-medium text-amber-800 dark:text-amber-200 hover:bg-amber-50 dark:hover:bg-amber-900/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500 disabled:opacity-50">
                     {generationStopState === 'idle' ? 'Stop generation' : 'Stopping…'}
                   </button>
                   {generationStopState !== 'idle' && (
-                    <p role="status" className="text-xs text-amber-700 dark:text-amber-300">
-                      {generationStopState === 'queued' ? 'Waiting for the run ID to send your stop request. ' : ''}
-                      Keeping the connection open until the server confirms the result, so any saved draft can be recovered.
+                    <p role="status" className="text-[11px] text-amber-700 dark:text-amber-300">
+                      Waiting for server to confirm stop…
                     </p>
                   )}
                 </>
               )}
-              {contextNotice && <p role="status" className="text-xs text-amber-700 dark:text-amber-300">{contextNotice}</p>}
+              {contextNotice && (
+                <div role="status" className="flex items-center justify-between gap-2 text-[11px] text-gray-500 dark:text-gray-400">
+                  <span>{contextNotice}</span>
+                  <button
+                    type="button"
+                    onClick={() => setContextNotice('')}
+                    aria-label="Dismiss context notice"
+                    className="rounded p-0.5 hover:text-gray-700 dark:hover:text-gray-200"
+                  >
+                    <X size={12} aria-hidden="true" />
+                  </button>
+                </div>
+              )}
               {attachmentError && <p role="alert" className="text-xs text-red-600 dark:text-red-400">{attachmentError}</p>}
               </div>
               <div className="flex gap-2">
