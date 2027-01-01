@@ -182,7 +182,7 @@ export default function PDFUploadButton({ userId }: { userId?: string }) {
       <button
         onClick={() => fileInputRef.current?.click()}
         disabled={uploading}
-        className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-gray-300 dark:border-neutral-600 bg-gray-50 dark:bg-neutral-700/60 text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-neutral-700 hover:border-blue-400 dark:hover:border-blue-500 disabled:opacity-50 disabled:cursor-not-allowed transition-colors text-xs font-medium"
+        className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-gray-300 dark:border-neutral-600 bg-gray-50 dark:bg-neutral-700/60 text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-neutral-700 hover:border-blue-400 dark:hover:border-blue-500 disabled:opacity-50 disabled:cursor-not-allowed transition-colors text-xs font-medium whitespace-nowrap shrink-0"
         title="Upload a system design PDF for RAG knowledge ingestion"
         aria-label="Ingest System Design PDF"
       >

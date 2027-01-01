@@ -83,7 +83,7 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, onAcce
   const [activeGroupId, setActiveGroupId] = useState<string | null>(null);
   const [activeFlowId, setActiveFlowId] = useState<string | null>(null);
   const [c4View, setC4View] = useState<'components' | 'groups'>('components');
-  const [forceLinePattern, setForceLinePattern] = useState<'orthogonal' | 'curved' | null>(null);
+  const [forceLinePattern, setForceLinePattern] = useState<'orthogonal' | 'curved' | null>('orthogonal');
   const [killedNodeName, setKilledNodeName] = useState<string | null>(null);
   const [reviewDrawerTab, setReviewDrawerTab] = useState<ReviewDrawerTab | null>(null);
   const [flowDraft, setFlowDraft] = useState<ManualFlowDraft | null>(null);
@@ -92,8 +92,8 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, onAcce
   const anyRightDrawerOpen = Boolean(reviewDrawerTab || inspectedNodeName || flowDraft);
 
   const flows = useMemo(
-    () => extractCanvasFlows(canvasState.objects, canvasState.connections),
-    [canvasState.objects, canvasState.connections],
+    () => extractCanvasFlows(canvasState.objects, canvasState.connections, canvasState.context),
+    [canvasState.objects, canvasState.connections, canvasState.context],
   );
   const activeFlow = useMemo(
     () => (activeFlowId ? flows.find((f) => f.id === activeFlowId) ?? null : null),
@@ -797,8 +797,55 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, onAcce
     setActiveName(name);
   };
 
+  const draggedNodeGroupIdRef = useRef<string | null>(null);
+
   const updateObject = (name: string, updates: Partial<CanvasObject>) => {
     dispatch({ type: 'UPDATE_OBJECT', name, updates });
+    // If a member node moved outside its owning DesignGroup, auto-expand the group cleanly around it
+    if (
+      (typeof updates.x === 'number' || typeof updates.y === 'number') &&
+      canvasState.designGroups.length > 0
+    ) {
+      const targetObj = canvasState.objects.find((o) => o.name === name);
+      const groupId = draggedNodeGroupIdRef.current;
+      if (targetObj && groupId) {
+        const group = canvasState.designGroups.find((g) => g.id === groupId);
+        if (group) {
+          const gx = group.uidata?.x ?? 0;
+          const gy = group.uidata?.y ?? 0;
+          const gw = group.uidata?.width ?? 200;
+          const gh = group.uidata?.height ?? 150;
+          const nx = typeof updates.x === 'number' ? updates.x : targetObj.x;
+          const ny = typeof updates.y === 'number' ? updates.y : targetObj.y;
+          const nw = updates.width ?? targetObj.width ?? 112;
+          const nh = updates.height ?? targetObj.height ?? 92;
+          const padX = 24;
+          const padTop = 34;
+          const padBottom = 24;
+          const newX = Math.min(gx, nx - padX);
+          const newY = Math.min(gy, ny - padTop);
+          const newRight = Math.max(gx + gw, nx + nw + padX);
+          const newBottom = Math.max(gy + gh, ny + nh + padBottom);
+          const newW = newRight - newX;
+          const newH = newBottom - newY;
+          if (newX !== gx || newY !== gy || newW !== gw || newH !== gh) {
+            dispatch({
+              type: 'UPDATE_DESIGN_GROUP',
+              id: groupId,
+              updates: {
+                uidata: {
+                  ...group.uidata,
+                  x: newX,
+                  y: newY,
+                  width: newW,
+                  height: newH,
+                },
+              },
+            });
+          }
+        }
+      }
+    }
   };
 
   const removeObject = (name: string) => {
@@ -1415,17 +1462,14 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, onAcce
     const leftInset = getDesktopLeftInset();
     const padX = 56;
     const topPad = 84;
-    const bottomPad = 48;
+    const bottomPad = 96;
     const availW = Math.max(200, stageW - leftInset - padX * 2);
     const availH = Math.max(200, stageH - topPad - bottomPad);
     const fitScale = Math.max(
       SCALE_MIN,
       Math.min(1, Math.min(availW / contentWidth, availH / contentHeight)),
     );
-    const isMobileViewport = typeof window !== 'undefined' && window.innerWidth < 768;
-    const nextScale = isMobileViewport
-      ? fitScale
-      : Math.min(SCALE_MAX, fitScale + SCALE_STEP * 2);
+    const nextScale = fitScale;
     const centeredX =
       leftInset + (stageW - leftInset - contentWidth * nextScale) / 2 - minX * nextScale;
     const centeredY = topPad + (availH - contentHeight * nextScale) / 2 - minY * nextScale;
@@ -2743,6 +2787,16 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, onAcce
                 onDragStartObject={() => { 
                   setIsDraggingObject(true);
                   setNodeDragState({ objectName: obj.name, offsetX: 0, offsetY: 0 });
+                  const cx = obj.x + (obj.width || 112) / 2;
+                  const cy = obj.y + (obj.height || 92) / 2;
+                  const ownerGroup = canvasState.designGroups.find((g) => {
+                    const gx = g.uidata?.x ?? 0;
+                    const gy = g.uidata?.y ?? 0;
+                    const gw = g.uidata?.width ?? 200;
+                    const gh = g.uidata?.height ?? 150;
+                    return cx >= gx && cx <= gx + gw && cy >= gy && cy <= gy + gh;
+                  });
+                  draggedNodeGroupIdRef.current = ownerGroup?.id ?? null;
                 }}
                 onDragMoveObject={(offsetX, offsetY) => {
                   setNodeDragState({ objectName: obj.name, offsetX, offsetY });
@@ -2752,6 +2806,9 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, onAcce
                   setNodeDragState(null);
                   // Update connection anchor points for optimal routing
                   updateConnectionAnchors(obj.name);
+                  setTimeout(() => {
+                    draggedNodeGroupIdRef.current = null;
+                  }, 50);
                 }}
                 resetInteraction={resetInteraction}
                 groupDragOffset={objGroupDragOffset}
@@ -3245,7 +3302,7 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, onAcce
                 }
               });
               const savedName = flowDraft.name.trim();
-              const nextFlows = extractCanvasFlows(updatedObjects, canvasState.connections);
+              const nextFlows = extractCanvasFlows(updatedObjects, canvasState.connections, canvasState.context);
               const created = nextFlows.find(
                 (f) => f.name.toLowerCase() === savedName.toLowerCase(),
               );

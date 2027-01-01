@@ -577,18 +577,19 @@ const DraggableObject: React.FC<DraggableObjectProps> = ({
             
             {/* Label - show custom content or default label */}
             <KonvaText
-              x={hasCustomContent ? 8 : 5}
-              y={hasCustomContent ? 8 : displayHeight - 20}
-              width={hasCustomContent ? displayWidth - 16 : displayWidth - 10}
-              height={hasCustomContent ? displayHeight - 16 : undefined}
+              x={hasCustomContent ? 8 : 4}
+              y={hasCustomContent ? 8 : displayHeight - (displayText.length > 13 ? 23 : 19)}
+              width={hasCustomContent ? displayWidth - 16 : displayWidth - 8}
+              height={hasCustomContent ? displayHeight - 16 : (displayText.length > 13 ? 20 : 14)}
               text={displayText}
-              fontSize={hasCustomContent ? (obj.fontSize || 12) : 10}
+              fontSize={hasCustomContent ? (obj.fontSize || 12) : (displayText.length > 13 ? 8.5 : 9.5)}
               fontStyle={hasCustomContent ? (obj.fontStyle || 'normal') : '600'}
               fill={obj.color || (isDarkMode ? '#E2E8F0' : '#0F172A')}
               align={hasCustomContent ? 'left' : 'center'}
-              verticalAlign={hasCustomContent ? 'top' : undefined}
-              wrap={hasCustomContent ? 'word' : 'none'}
-              ellipsis={!hasCustomContent}
+              verticalAlign={hasCustomContent ? 'top' : 'middle'}
+              lineHeight={1.1}
+              wrap={hasCustomContent ? 'word' : 'char'}
+              ellipsis={true}
             />
             
             {/* Border when active */}
