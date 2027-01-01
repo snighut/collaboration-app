@@ -47,7 +47,11 @@ export type AssetType = 'text' | 'image' | 'svg' | 'color' | 'line' | 'arrow' | 
   'mobile-app' | 'web-app' | 'firewall' | 'monitor' | 'text-box' |
   // AI & LLM inference components
   'llm' | 'slm' | 'vllm' | 'llmd' | 'kv-cache' | 'vector-db' |
-  'agent-orchestrator' | 'guardrail' | 'model-router' | 'embedding-model';
+  'agent-orchestrator' | 'guardrail' | 'model-router' | 'embedding-model' |
+  // Security, access control & deployment infrastructure components
+  'proxmox-host' | 'k8s-namespace' | 'security-group' | 'identity-provider' |
+  'rbac-policy' | 'secrets-vault' | 'cert-manager' | 'ingress-controller' |
+  'storage-class' | 'service-mesh';
 
 export interface Achievement {
   id: string;

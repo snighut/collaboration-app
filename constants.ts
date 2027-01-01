@@ -410,5 +410,86 @@ export const ARCHITECTURE_COMPONENTS = {
     height: 80,
     // Text-to-vector transform matrix
     iconPath: 'M3 5 L9 5 L9 19 L3 19 Z M5 9 L7 9 M5 12 L7 12 M5 15 L7 15 M9 12 L14 12 M12 10 L14 12 L12 14 M15 5 L21 5 L21 9 L15 9 Z M15 10 L21 10 L21 14 L15 14 Z M15 15 L21 15 L21 19 L15 19 Z'
+  },
+  // Security, access control & deployment infrastructure components
+  'proxmox-host': {
+    label: 'Proxmox VE',
+    color: '#E57000',
+    width: 105,
+    height: 85,
+    // Hypervisor dual-node chevron + rack frame
+    iconPath: 'M3 4 L21 4 L21 20 L3 20 Z M7 8 L11 12 L7 16 M17 8 L13 12 L17 16'
+  },
+  'k8s-namespace': {
+    label: 'Namespace',
+    color: '#38BDF8',
+    width: 100,
+    height: 85,
+    // Segmented security zone boundary box
+    iconPath: 'M4 4 L10 4 M14 4 L20 4 M20 4 L20 10 M20 14 L20 20 M20 20 L14 20 M10 20 L4 20 M4 20 L4 14 M4 10 L4 4 M9 9 L15 9 L15 15 L9 15 Z'
+  },
+  'security-group': {
+    label: 'Sec Group',
+    color: '#F43F5E',
+    width: 95,
+    height: 90,
+    // Firewall shield with lock keyhole
+    iconPath: 'M12 2 L20 5 L20 12 C20 17 16.5 20.5 12 22 C7.5 20.5 4 17 4 12 L4 5 Z M12 9 C13.1 9 14 9.9 14 11 C14 12.1 13.1 13 12 13 C10.9 13 10 12.1 10 11 C10 9.9 10.9 9 12 9 Z M12 13 L12 16'
+  },
+  'identity-provider': {
+    label: 'OIDC / IAM',
+    color: '#0EA5E9',
+    width: 95,
+    height: 85,
+    // Identity badge with verified check
+    iconPath: 'M4 5 L20 5 L20 19 L4 19 Z M9 10 C10.1 10 11 10.9 11 12 C11 13.1 10.1 14 9 14 C7.9 14 7 13.1 7 12 C7 10.9 7.9 10 9 10 Z M14 10 L18 10 M14 14 L17 14'
+  },
+  'rbac-policy': {
+    label: 'RBAC',
+    color: '#A855F7',
+    width: 95,
+    height: 85,
+    // Key & role matrix
+    iconPath: 'M7 14 C9.2 14 11 12.2 11 10 C11 7.8 9.2 6 7 6 C4.8 6 3 7.8 3 10 C3 12.2 4.8 14 7 14 Z M11 10 L21 10 M17 10 L17 14 M20 10 L20 13'
+  },
+  'secrets-vault': {
+    label: 'Secrets Vault',
+    color: '#F59E0B',
+    width: 100,
+    height: 85,
+    // Padlock vault
+    iconPath: 'M5 11 L19 11 L19 21 L5 21 Z M8 11 L8 7 C8 4.8 9.8 3 12 3 C14.2 3 16 4.8 16 7 L16 11 M12 15 L12 17'
+  },
+  'cert-manager': {
+    label: 'TLS / Certs',
+    color: '#22C55E',
+    width: 95,
+    height: 85,
+    // Certificate seal + ribbon
+    iconPath: 'M12 3 C15.9 3 19 6.1 19 10 C19 13.9 15.9 17 12 17 C8.1 17 5 13.9 5 10 C5 6.1 8.1 3 12 3 Z M9 10 L11 12 L15 8 M9 16 L8 22 L12 20 L16 22 L15 16'
+  },
+  'ingress-controller': {
+    label: 'Ingress',
+    color: '#06B6D4',
+    width: 95,
+    height: 85,
+    // Traffic gate funnel
+    iconPath: 'M3 5 L21 5 M5 5 L10 12 L10 19 L14 19 L14 12 L19 5'
+  },
+  'storage-class': {
+    label: 'PVC / Storage',
+    color: '#EC4899',
+    width: 100,
+    height: 85,
+    // Layered persistent disk volumes
+    iconPath: 'M4 5 L20 5 L20 10 L4 10 Z M4 14 L20 14 L20 19 L4 19 Z M12 10 L12 14 M7 7.5 L8 7.5 M7 16.5 L8 16.5'
+  },
+  'service-mesh': {
+    label: 'mTLS Mesh',
+    color: '#10B981',
+    width: 100,
+    height: 85,
+    // Interconnected encrypted mesh hexagon
+    iconPath: 'M12 3 L20 7.5 L20 16.5 L12 21 L4 16.5 L4 7.5 Z M12 3 L12 21 M4 7.5 L20 16.5 M20 7.5 L4 16.5'
   }
 };

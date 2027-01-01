@@ -112,7 +112,10 @@ const DraggableObject: React.FC<DraggableObjectProps> = ({
     'load-balancer', 'storage', 'cdn', 'lambda', 'container', 'kubernetes', 
     'cloud', 'server', 'user', 'mobile-app', 'web-app', 'firewall', 'monitor', 'text-box',
     'llm', 'slm', 'vllm', 'llmd', 'kv-cache', 'vector-db',
-    'agent-orchestrator', 'guardrail', 'model-router', 'embedding-model'
+    'agent-orchestrator', 'guardrail', 'model-router', 'embedding-model',
+    'proxmox-host', 'k8s-namespace', 'security-group', 'identity-provider',
+    'rbac-policy', 'secrets-vault', 'cert-manager', 'ingress-controller',
+    'storage-class', 'service-mesh'
   ];
   const isEditableType = obj.type === 'text' || architecturalTypes.includes(obj.type);
 
@@ -517,6 +520,16 @@ const DraggableObject: React.FC<DraggableObjectProps> = ({
       case 'guardrail':
       case 'model-router':
       case 'embedding-model':
+      case 'proxmox-host':
+      case 'k8s-namespace':
+      case 'security-group':
+      case 'identity-provider':
+      case 'rbac-policy':
+      case 'secrets-vault':
+      case 'cert-manager':
+      case 'ingress-controller':
+      case 'storage-class':
+      case 'service-mesh':
         const componentDef = ARCHITECTURE_COMPONENTS[obj.type as keyof typeof ARCHITECTURE_COMPONENTS];
         if (!componentDef) return null;
         
