@@ -66,6 +66,16 @@ const DEFAULT_SPECS: Partial<Record<AssetType, NodeRuntimeSpec>> = {
   'guardrail': { replicas: 2, cpu: '1000m', memory: '2Gi', gpu: 0, port: 8081, storageGi: 0, image: 'ghcr.io/nighutlabs/ai-guardrail:latest' },
   'model-router': { replicas: 3, cpu: '500m', memory: '1Gi', gpu: 0, port: 4000, storageGi: 0, image: 'ghcr.io/berriai/litellm:main-latest' },
   'embedding-model': { replicas: 2, cpu: '2000m', memory: '4Gi', gpu: 1, port: 8001, storageGi: 20, image: 'ghcr.io/huggingface/text-embeddings-inference:latest' },
+  'proxmox-host': { replicas: 1, cpu: '16000m', memory: '64Gi', gpu: 1, port: 8006, storageGi: 2000, image: 'proxmox/pve-hypervisor:8.3' },
+  'k8s-namespace': { replicas: 1, cpu: '100m', memory: '128Mi', gpu: 0, port: 0, storageGi: 0, image: 'registry.k8s.io/pause:3.10' },
+  'security-group': { replicas: 2, cpu: '250m', memory: '256Mi', gpu: 0, port: 443, storageGi: 0, image: 'quay.io/cilium/cilium:v1.16.4' },
+  'identity-provider': { replicas: 2, cpu: '500m', memory: '1Gi', gpu: 0, port: 8443, storageGi: 10, image: 'quay.io/keycloak/keycloak:26.0' },
+  'rbac-policy': { replicas: 1, cpu: '100m', memory: '128Mi', gpu: 0, port: 6443, storageGi: 0, image: 'openpolicyagent/gatekeeper:v3.17.1' },
+  'secrets-vault': { replicas: 2, cpu: '500m', memory: '512Mi', gpu: 0, port: 8200, storageGi: 20, image: 'ghcr.io/external-secrets/external-secrets:v0.10.5' },
+  'cert-manager': { replicas: 1, cpu: '200m', memory: '256Mi', gpu: 0, port: 9402, storageGi: 0, image: 'quay.io/jetstack/cert-manager-controller:v1.16.1' },
+  'ingress-controller': { replicas: 2, cpu: '500m', memory: '512Mi', gpu: 0, port: 443, storageGi: 0, image: 'traefik:v3.2' },
+  'storage-class': { replicas: 3, cpu: '500m', memory: '1Gi', gpu: 0, port: 9500, storageGi: 500, image: 'longhornio/longhorn-manager:v1.7.2' },
+  'service-mesh': { replicas: 2, cpu: '300m', memory: '512Mi', gpu: 0, port: 4240, storageGi: 0, image: 'quay.io/cilium/hubble-relay:v1.16.4' },
 };
 
 const TYPE_PROS_CONS: Partial<Record<AssetType, { pros: string[]; cons: string[] }>> = {
@@ -116,6 +126,42 @@ const TYPE_PROS_CONS: Partial<Record<AssetType, { pros: string[]; cons: string[]
   'database': {
     pros: ['Strong ACID durability and authoritative source of truth', 'Supports transactional outbox commits alongside business records'],
     cons: ['Vertical write ceiling requires partitioning/sharding at high throughput', 'Schema migrations and failover require careful operational discipline'],
+  },
+  'proxmox-host': {
+    pros: ['Full KVM/QEMU hardware virtualization with VLAN bridges and GPU passthrough', 'Zero cloud lock-in for playground and production Talos/k3s clusters'],
+    cons: ['Single physical host requires external backups and UPS protection', 'Hardware capacity caps total VM vCPU, RAM, and VRAM allocation'],
+  },
+  'security-group': {
+    pros: ['Enforces default-deny L3/L4/L7 ingress and egress derived directly from canvas arrows', 'Blocks lateral movement across namespaces if a workload is compromised'],
+    cons: ['Missing arrows immediately block traffic until explicitly allowlisted', 'Requires CNI with NetworkPolicy enforcement (Cilium or Calico)'],
+  },
+  'identity-provider': {
+    pros: ['Centralizes OIDC/JWT authentication, MFA, and tenant claims at ingress', 'Eliminates custom password handling inside downstream microservices'],
+    cons: ['IdP outage impacts new sign-ins unless JWKS keys are cached', 'Requires strict issuer/audience validation on every protected API'],
+  },
+  'rbac-policy': {
+    pros: ['Enforces least-privilege ServiceAccounts, Roles, and Admission policies per pod', 'Prevents compromised workloads from querying cluster secrets or escalating'],
+    cons: ['Overly coarse ClusterRoles silently undermine isolation if not audited', 'Requires maintaining per-service RoleBindings as topology evolves'],
+  },
+  'secrets-vault': {
+    pros: ['Eliminates plaintext credentials from GitOps manifests via ExternalSecrets / SOPS', 'Supports audited secret rotation and per-namespace access scoping'],
+    cons: ['Vault/KMS unseal and key backup procedures must be rehearsed', 'Sync lag can briefly delay secret rotation across pods'],
+  },
+  'cert-manager': {
+    pros: ['Automates ACME / internal CA certificate issuance and renewal before expiry', 'Eliminates manual TLS certificate outages across Ingress and internal mTLS'],
+    cons: ['DNS-01/HTTP-01 solver misconfigurations can stall renewals', 'Private CA root trust must be distributed consistently to cluster workloads'],
+  },
+  'ingress-controller': {
+    pros: ['Terminates TLS and routes external HTTP/gRPC traffic to cluster Services cleanly', 'Integrates cleanly with MetalLB VIPs or zero-inbound Cloudflare Tunnels'],
+    cons: ['Single ingress controller misconfiguration can impact all external routes', 'Requires rate-limiting and WAF policies to absorb edge floods'],
+  },
+  'storage-class': {
+    pros: ['Provides dynamic replicated PersistentVolumes for StatefulSets across workers', 'Enables scheduled snapshots and off-cluster S3/R2 disaster recovery'],
+    cons: ['Replicated block storage adds network write amplification and latency', 'Requires dedicated fast NVMe disks to prevent noisy-neighbor IO stalls'],
+  },
+  'service-mesh': {
+    pros: ['Encrypts all east-west pod traffic with automatic mTLS identity verification', 'Provides L7 golden signals (RPS, P99 latency, error rate) without app changes'],
+    cons: ['Adds small CPU/memory overhead per node or sidecar', 'Debugging mTLS handshake failures requires mesh observability tooling'],
   },
   'cache': {
     pros: ['Sub-millisecond read latency that shields authoritative databases', 'Absorbs hot-key read spikes with bounded TTL eviction'],

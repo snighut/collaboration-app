@@ -1,8 +1,8 @@
 import React, { useState, useRef, useCallback, useReducer, useMemo } from 'react';
 import { Stage, Layer, Line, Rect, Text as KonvaText, Group as KonvaGroup, Arrow as KonvaArrow } from 'react-konva';
 import { AssetType, CanvasObject, Connection } from '../types';
-import { COLORS, SVG_ASSETS, ARCHITECTURE_COMPONENTS } from '../constants';
-import { Star, Palette, Trash2, Layers, Network, Server, Database, Cloud, Cpu, HardDrive, Globe, Smartphone, Monitor, Shield, Activity, Plus, ChevronDown, ChevronUp, ZoomIn, ZoomOut, RotateCcw, GitBranch, Scale, FileCode2, ZapOff, X, Boxes, Workflow, Pencil, PanelLeftClose, PanelLeftOpen, ArrowLeftRight, Tag as TagIcon } from 'lucide-react';
+import { ARCHITECTURE_COMPONENTS } from '../constants';
+import { Trash2, Layers, Network, Server, Database, Cloud, Cpu, HardDrive, Globe, Smartphone, Monitor, Shield, Activity, Plus, ChevronDown, ChevronUp, ZoomIn, ZoomOut, RotateCcw, GitBranch, Scale, FileCode2, ZapOff, X, Boxes, Workflow, Pencil, PanelLeftClose, PanelLeftOpen, ArrowLeftRight, Tag as TagIcon } from 'lucide-react';
 import { useAuth } from './AuthProvider';
 import AuthProviders from './AuthProviders';
 import { toast } from 'sonner';
@@ -191,9 +191,7 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, onAcce
   const [isDarkMode, setIsDarkMode] = useState<boolean>(true);
   const [selectedColor, setSelectedColor] = useState('#4ECDC4');
   const [selectedConnectionType, setSelectedConnectionType] = useState<ConnectionType>(ConnectionType.DEFAULT);
-  const [selectedLinePattern, setSelectedLinePattern] = useState<'orthogonal' | 'curved' | 'stepped' | 'straight'>('curved');
   const [showAllConnectionTypes, setShowAllConnectionTypes] = useState<boolean>(false);
-  const [showExtrasPanel, setShowExtrasPanel] = useState<boolean>(false);
   const [showDebugPanel, setShowDebugPanel] = useState<boolean>(false);
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -1100,7 +1098,7 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, onAcce
             borderThickness: defaultStyle?.borderThickness || 2,
             borderStyle: defaultStyle?.borderStyle || 'solid',
             arrowType: defaultStyle?.arrowType,
-            linePattern: selectedLinePattern,
+            linePattern: forceLinePattern || 'orthogonal',
           },
         }
       });
@@ -1143,7 +1141,7 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, onAcce
               borderThickness: defaultStyle?.borderThickness || 2,
               borderStyle: defaultStyle?.borderStyle || 'solid',
               arrowType: defaultStyle?.arrowType,
-              linePattern: selectedLinePattern,
+              linePattern: forceLinePattern || 'orthogonal',
             },
           }
         });
@@ -1612,7 +1610,7 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, onAcce
         {/* Collapsible Content */}
         <div
           aria-hidden={desktopPanelCollapsed || undefined}
-          className={`${mobilePanelExpanded ? 'flex' : 'hidden'} md:flex flex-col gap-6 p-4 overflow-y-auto custom-scrollbar flex-1`}
+          className={`${mobilePanelExpanded ? 'flex' : 'hidden'} md:flex flex-col gap-6 p-4 pb-10 overflow-y-auto custom-scrollbar flex-1`}
         >
         {/* DESIGN GROUPS Section */}
         <div>
@@ -1668,7 +1666,6 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, onAcce
             )}
           </div>
         </div>
-        
         
         <div>
           <h4 className="text-xs font-bold text-gray-500 dark:text-gray-400 mb-3 flex items-center gap-2">
@@ -1747,91 +1744,42 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, onAcce
 
         <div>
           <h4 className="text-xs font-bold text-gray-500 dark:text-gray-400 mb-3 flex items-center gap-2">
+            <Shield size={14} /> SECURITY &amp; INFRA
+          </h4>
+          <div className="grid grid-cols-[repeat(auto-fill,76px)] gap-2">
+            {(
+              [
+                ['proxmox-host', 'PROXMOX'],
+                ['k8s-namespace', 'NAMESPACE'],
+                ['security-group', 'SEC GROUP'],
+                ['identity-provider', 'OIDC / IAM'],
+                ['rbac-policy', 'RBAC'],
+                ['secrets-vault', 'VAULT'],
+                ['cert-manager', 'TLS CERTS'],
+                ['ingress-controller', 'INGRESS'],
+                ['storage-class', 'PVC / DISK'],
+                ['service-mesh', 'mTLS MESH'],
+              ] as const
+            ).map(([type, label]) => (
+              <button
+                key={type}
+                onClick={() => addObject(type)}
+                className="w-[76px] h-[68px] flex flex-col items-center justify-center p-2 bg-white dark:bg-neutral-700 border border-gray-200 dark:border-neutral-600 rounded-lg hover:bg-emerald-50 dark:hover:bg-emerald-900/20 hover:border-emerald-400 transition-colors text-gray-900 dark:text-gray-100"
+              >
+                <svg viewBox="0 0 24 24" className="w-6 h-6 mb-1 shrink-0" fill="none" stroke={ARCHITECTURE_COMPONENTS[type].color} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <path d={ARCHITECTURE_COMPONENTS[type].iconPath} />
+                </svg>
+                <span className="text-[8px] font-semibold text-center leading-tight">{label}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div>
+          <h4 className="text-xs font-bold text-gray-500 dark:text-gray-400 mb-3 flex items-center gap-2">
             <Network size={14} /> CONNECTION TYPES
           </h4>
-                    
-          {/* Line Pattern Selector */}
-          <div className="mt-3 p-2.5 bg-neutral-50 dark:bg-neutral-800 rounded-lg border border-neutral-200 dark:border-neutral-600">
-            <div className="flex items-center gap-2 mb-3">
-              <svg className="w-4 h-4 text-neutral-600 dark:text-neutral-300" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                <path d="M3 12 Q 8 6, 13 12 T 21 12" strokeLinecap="round"/>
-              </svg>
-              <h5 className="text-[10px] font-bold text-neutral-700 dark:text-neutral-200 uppercase tracking-wider">
-                Line Pattern
-              </h5>
-            </div>
-            <div className="grid grid-cols-[repeat(auto-fill,52px)] gap-1.5">
-              <button
-                onClick={() => setSelectedLinePattern('straight')}
-                className={`w-[52px] h-[56px] flex flex-col items-center justify-center py-2 px-1 rounded-lg border-2 transition-colors ${
-                  selectedLinePattern === 'straight'
-                    ? 'bg-neutral-700 dark:bg-neutral-600 border-neutral-700 dark:border-neutral-400 shadow-sm ring-2 ring-neutral-300 dark:ring-neutral-500'
-                    : 'bg-white dark:bg-neutral-700 border-gray-300 dark:border-neutral-500 hover:bg-neutral-100 dark:hover:bg-neutral-600'
-                }`}
-                title="Straight Line"
-              >
-                <svg width="24" height="24" viewBox="0 0 24 24" className={selectedLinePattern === 'straight' ? 'text-white' : 'text-gray-700 dark:text-gray-300'}>
-                  <line x1="4" y1="12" x2="20" y2="12" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" />
-                </svg>
-                <span className={`text-[7px] font-bold text-center mt-1 ${selectedLinePattern === 'straight' ? 'text-white' : 'text-gray-600 dark:text-gray-400'}`}>
-                  STRAIGHT
-                </span>
-              </button>
-              
-              <button
-                onClick={() => setSelectedLinePattern('orthogonal')}
-                className={`w-[52px] h-[56px] flex flex-col items-center justify-center py-2 px-1 rounded-lg border-2 transition-colors ${
-                  selectedLinePattern === 'orthogonal'
-                    ? 'bg-neutral-700 dark:bg-neutral-600 border-neutral-700 dark:border-neutral-400 shadow-sm ring-2 ring-neutral-300 dark:ring-neutral-500'
-                    : 'bg-white dark:bg-neutral-700 border-gray-300 dark:border-neutral-500 hover:bg-neutral-100 dark:hover:bg-neutral-600'
-                }`}
-                title="Orthogonal (Right Angles)"
-              >
-                <svg width="24" height="24" viewBox="0 0 24 24" className={selectedLinePattern === 'orthogonal' ? 'text-white' : 'text-gray-700 dark:text-gray-300'}>
-                  <path d="M 4 12 L 10 12 L 10 6 L 20 6" stroke="currentColor" strokeWidth="2.5" fill="none" strokeLinecap="round" strokeLinejoin="round" />
-                </svg>
-                <span className={`text-[7px] font-bold text-center mt-1 ${selectedLinePattern === 'orthogonal' ? 'text-white' : 'text-gray-600 dark:text-gray-400'}`}>
-                  ORTHO
-                </span>
-              </button>
-              
-              <button
-                onClick={() => setSelectedLinePattern('curved')}
-                className={`w-[52px] h-[56px] flex flex-col items-center justify-center py-2 px-1 rounded-lg border-2 transition-colors ${
-                  selectedLinePattern === 'curved'
-                    ? 'bg-neutral-700 dark:bg-neutral-600 border-neutral-700 dark:border-neutral-400 shadow-sm ring-2 ring-neutral-300 dark:ring-neutral-500'
-                    : 'bg-white dark:bg-neutral-700 border-gray-300 dark:border-neutral-500 hover:bg-neutral-100 dark:hover:bg-neutral-600'
-                }`}
-                title="Curved (Smooth Bezier)"
-              >
-                <svg width="24" height="24" viewBox="0 0 24 24" className={selectedLinePattern === 'curved' ? 'text-white' : 'text-gray-700 dark:text-gray-300'}>
-                  <path d="M 4 12 Q 12 6, 20 12" stroke="currentColor" strokeWidth="2.5" fill="none" strokeLinecap="round" />
-                </svg>
-                <span className={`text-[7px] font-bold text-center mt-1 ${selectedLinePattern === 'curved' ? 'text-white' : 'text-gray-600 dark:text-gray-400'}`}>
-                  CURVED
-                </span>
-              </button>
-              
-              <button
-                onClick={() => setSelectedLinePattern('stepped')}
-                className={`w-[52px] h-[56px] flex flex-col items-center justify-center py-2 px-1 rounded-lg border-2 transition-colors ${
-                  selectedLinePattern === 'stepped'
-                    ? 'bg-neutral-700 dark:bg-neutral-600 border-neutral-700 dark:border-neutral-400 shadow-sm ring-2 ring-neutral-300 dark:ring-neutral-500'
-                    : 'bg-white dark:bg-neutral-700 border-gray-300 dark:border-neutral-500 hover:bg-neutral-100 dark:hover:bg-neutral-600'
-                }`}
-                title="Stepped (Staircase)"
-              >
-                <svg width="24" height="24" viewBox="0 0 24 24" className={selectedLinePattern === 'stepped' ? 'text-white' : 'text-gray-700 dark:text-gray-300'}>
-                  <path d="M 4 12 L 8 12 L 8 8 L 12 8 L 12 12 L 16 12 L 16 8 L 20 8" stroke="currentColor" strokeWidth="2.5" fill="none" strokeLinecap="round" strokeLinejoin="round" />
-                </svg>
-                <span className={`text-[7px] font-bold text-center mt-1 ${selectedLinePattern === 'stepped' ? 'text-white' : 'text-gray-600 dark:text-gray-400'}`}>
-                  STEPPED
-                </span>
-              </button>
-            </div>
-          </div>
-          
-          <div className="space-y-2 mt-2">
+          <div className="space-y-2">
             {(() => {
               const coreTypes: ConnectionType[] = [
                 ConnectionType.SYNCHRONOUS_CALL,
@@ -1871,10 +1819,10 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, onAcce
                   <button
                     type="button"
                     onClick={() => setShowAllConnectionTypes((prev) => !prev)}
-                    className="w-full py-1 px-2 text-[10px] font-medium text-gray-500 dark:text-gray-400 hover:text-gray-800 dark:hover:text-gray-200 flex items-center justify-between rounded hover:bg-gray-100 dark:hover:bg-neutral-700/60 transition-colors"
+                    className="w-full py-2 px-3 bg-white dark:bg-neutral-700/80 border border-gray-300 dark:border-neutral-500 rounded-lg text-[11px] font-semibold text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-neutral-600 flex items-center justify-between transition-colors"
                   >
                     <span>{showAllConnectionTypes ? 'Hide UML connection types' : 'More UML connection types'}</span>
-                    <span>{showAllConnectionTypes ? '▴' : '▾'}</span>
+                    {showAllConnectionTypes ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
                   </button>
                   {showAllConnectionTypes && (
                     <div className="space-y-2 pt-1">
@@ -1915,82 +1863,6 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, onAcce
               );
             })()}
           </div>
-
-          <div className="mt-2 p-1.5 bg-blue-50 dark:bg-blue-900/20 rounded border border-blue-200 dark:border-blue-800">
-            <p className="text-[9px] text-gray-600 dark:text-gray-400 leading-tight">
-              <span className="font-semibold text-blue-600 dark:text-blue-400">{getConnectionTypeDefinition(selectedConnectionType)?.label || 'Default'}</span>
-              {' — '}
-              {getConnectionTypeDefinition(selectedConnectionType)?.description}
-            </p>
-          </div>
-        </div>
-
-        <div className="pt-2 border-t border-gray-200 dark:border-neutral-700">
-          <button
-            type="button"
-            onClick={() => setShowExtrasPanel((prev) => !prev)}
-            className="w-full py-1.5 px-2 text-xs font-semibold text-gray-500 dark:text-gray-400 hover:text-gray-800 dark:hover:text-gray-200 flex items-center justify-between rounded hover:bg-gray-100 dark:hover:bg-neutral-700/60 transition-colors"
-          >
-            <span className="flex items-center gap-2"><Palette size={14} /> SHAPES &amp; COLORS</span>
-            <span>{showExtrasPanel ? '▴' : '▾'}</span>
-          </button>
-          {showExtrasPanel && (
-            <div className="space-y-4 mt-3">
-              <div>
-                <h4 className="text-[10px] font-bold text-gray-500 dark:text-gray-400 mb-2 flex items-center gap-1.5">
-                  <Star size={12} /> ICONS
-                </h4>
-                <div className="flex flex-wrap gap-2">
-                  {SVG_ASSETS.map((svg) => (
-                    <button
-                      key={svg.name}
-                      onClick={() => addObject('svg', svg.path)}
-                      className="w-10 h-10 bg-white dark:bg-neutral-700 border border-gray-200 dark:border-neutral-600 rounded-lg hover:bg-gray-50 dark:hover:bg-neutral-600 flex items-center justify-center transition-colors"
-                      title={svg.name}
-                    >
-                      <svg viewBox="0 0 24 24" className="w-5 h-5 fill-current text-gray-600 dark:text-gray-300">
-                        <path d={svg.path} />
-                      </svg>
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <div>
-                <h4 className="text-[10px] font-bold text-gray-500 dark:text-gray-400 mb-2 flex items-center gap-1.5">
-                  <Palette size={12} /> COLORS
-                </h4>
-                <div className="flex flex-wrap gap-2">
-                  {COLORS.map((color) => (
-                    <button
-                      key={color}
-                      onClick={() => {
-                        setSelectedColor(color);
-                        if (activeName) {
-                          const activeObj = canvasState.objects.find(obj => obj.name === activeName);
-                          if (activeObj) {
-                            if (activeObj.type === 'text') {
-                              updateObject(activeName, { backgroundColor: color });
-                            } else if (activeObj.type === 'svg') {
-                              updateObject(activeName, { color });
-                            }
-                          }
-                        }
-                      }}
-                      style={{ backgroundColor: color }}
-                      className={`w-7 h-7 rounded-full border-2 transition-transform ${selectedColor === color ? 'border-gray-800 dark:border-gray-200 scale-110 shadow-md' : 'border-transparent hover:scale-105'}`}
-                    />
-                  ))}
-                </div>
-                <button
-                  onClick={() => addObject('color', selectedColor)}
-                  className="w-full mt-2.5 py-1.5 bg-gray-800 dark:bg-neutral-600 text-white text-[10px] font-bold rounded-lg hover:bg-black dark:hover:bg-neutral-500 transition-colors"
-                >
-                  ADD COLOR BLOCK
-                </button>
-              </div>
-            </div>
-          )}
         </div>
 
         {showDebugPanel && (
@@ -3284,7 +3156,7 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, onAcce
                     borderThickness: defaultStyle?.borderThickness || 2,
                     borderStyle: defaultStyle?.borderStyle || 'solid',
                     arrowType: defaultStyle?.arrowType || 'filled',
-                    linePattern: selectedLinePattern,
+                    linePattern: forceLinePattern || 'orthogonal',
                   },
                 },
               });
