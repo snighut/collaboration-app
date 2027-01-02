@@ -2,7 +2,7 @@ import React, { useState, useRef, useCallback, useReducer, useMemo } from 'react
 import { Stage, Layer, Line, Rect, Text as KonvaText, Group as KonvaGroup, Arrow as KonvaArrow } from 'react-konva';
 import { AssetType, CanvasObject, Connection } from '../types';
 import { ARCHITECTURE_COMPONENTS } from '../constants';
-import { Trash2, Layers, Network, Server, Database, Cloud, Cpu, HardDrive, Globe, Smartphone, Monitor, Shield, Activity, Plus, ChevronDown, ChevronUp, ZoomIn, ZoomOut, RotateCcw, GitBranch, Scale, FileCode2, ZapOff, X, Boxes, Workflow, Pencil, PanelLeftClose, PanelLeftOpen, ArrowLeftRight, Tag as TagIcon } from 'lucide-react';
+import { Trash2, Layers, Network, Server, Database, Cloud, Cpu, HardDrive, Globe, Smartphone, Monitor, Shield, Activity, Plus, ChevronDown, ChevronUp, ZoomIn, ZoomOut, RotateCcw, Undo2, Redo2, GitBranch, Scale, FileCode2, ZapOff, X, Boxes, Workflow, Pencil, PanelLeftClose, PanelLeftOpen, ArrowLeftRight, Tag as TagIcon } from 'lucide-react';
 import { useAuth } from './AuthProvider';
 import AuthProviders from './AuthProviders';
 import { toast } from 'sonner';
@@ -16,6 +16,7 @@ import dynamic from 'next/dynamic';
 import FlowEditorDrawer from './FlowEditorDrawer';
 import { recordCanvasDebugEvent } from '../lib/canvasDebugTrace';
 import {
+  computePostPatchViewportAdjustment,
   computeSmartNodePlacement,
   consumePendingCanvasPatch,
   hasPendingCanvasPatch,
@@ -50,7 +51,11 @@ import { generateThumbnailFromStage } from '../lib/thumbnailGenerator';
 import { useEffect } from 'react';
 import { getDesignCache, getDesignCacheKey, setDesignCache, clearDesignCache } from '../lib/localCache';
 import { buildForkContext, loadCanvasDesign } from '../lib/designCanvasLoad';
-import { canvasReducer, CanvasState } from '../lib/canvasReducer';
+import {
+  canvasHistoryReducer,
+  createInitialCanvasHistoryState,
+  type CanvasState,
+} from '../lib/canvasReducer';
 import { createDesign } from '@/app/actions/createDesign';
 import { transformFromBackendSchema, transformToBackendSchema } from '../lib/schemaTransform';
 import { ConnectionType, getConnectionTypesByCategory, getConnectionTypeDefinition, getDefaultConnectionData } from '../lib/connectionTypes';
@@ -75,17 +80,24 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, onAcce
   const [loading, setLoading] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
 
-  // Centralized canvas state using reducer
-  const [canvasState, dispatch] = useReducer(canvasReducer, {
-    name: '',
-    description: '',
-    thumbnail: null,
-    objects: [],
-    connections: [],
-    designGroups: [],
-    x: 0,
-    y: 0,
-  });
+  // Centralized canvas state with unified Undo/Redo history stack
+  const [historyState, dispatch] = useReducer(
+    canvasHistoryReducer,
+    {
+      name: '',
+      description: '',
+      thumbnail: null,
+      objects: [],
+      connections: [],
+      designGroups: [],
+      x: 0,
+      y: 0,
+    },
+    createInitialCanvasHistoryState,
+  );
+  const canvasState = historyState.present;
+  const canUndo = historyState.past.length > 0;
+  const canRedo = historyState.future.length > 0;
 
   // Key for localStorage cache
   const localCacheKey = getDesignCacheKey(designId, session?.user.id);
@@ -488,10 +500,44 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, onAcce
     offsetY: number;
   } | null>(null);
 
-  // Bind Delete key to delete active object, group, or connection
+  const handleUndo = useCallback(() => {
+    if (!canUndo) return;
+    dispatch({ type: 'UNDO' });
+    setDataProvenance('dirty');
+    setActiveName(null);
+    setActiveGroupId(null);
+    setActiveConnectionIndex(null);
+    setEditingConnectionIndex(null);
+    setConnectionEditWorldPos(null);
+    recordCanvasDebugEvent({
+      source: 'canvas',
+      phase: 'undo',
+      status: 'ok',
+      detail: `Undo (${historyState.past.length - 1} remaining)`,
+    });
+  }, [canUndo, historyState.past.length]);
+
+  const handleRedo = useCallback(() => {
+    if (!canRedo) return;
+    dispatch({ type: 'REDO' });
+    setDataProvenance('dirty');
+    setActiveName(null);
+    setActiveGroupId(null);
+    setActiveConnectionIndex(null);
+    setEditingConnectionIndex(null);
+    setConnectionEditWorldPos(null);
+    recordCanvasDebugEvent({
+      source: 'canvas',
+      phase: 'redo',
+      status: 'ok',
+      detail: `Redo (${historyState.future.length - 1} remaining)`,
+    });
+  }, [canRedo, historyState.future.length]);
+
+  // Bind keyboard shortcuts: Cmd/Ctrl+Z (Undo), Cmd+Shift+Z / Ctrl+Y (Redo), Delete/Backspace
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      // Don't trigger delete if editing text or group name
+      // Don't trigger canvas shortcuts if typing in an input, textarea, or contentEditable
       const activeEl = document.activeElement;
       const isEditing = activeEl && (
         activeEl.tagName === 'INPUT' ||
@@ -499,6 +545,26 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, onAcce
         (activeEl as HTMLElement).isContentEditable
       );
       if (isEditing) return;
+
+      const mod = e.metaKey || e.ctrlKey;
+      if (mod && !e.altKey) {
+        const lower = e.key.toLowerCase();
+        if (lower === 'z') {
+          e.preventDefault();
+          if (e.shiftKey) {
+            handleRedo();
+          } else {
+            handleUndo();
+          }
+          return;
+        }
+        if (lower === 'y' && e.ctrlKey && !e.metaKey) {
+          e.preventDefault();
+          handleRedo();
+          return;
+        }
+      }
+
       if (e.key === 'Delete' || e.key === 'Backspace') {
         if (activeName) {
           removeObject(activeName);
@@ -511,7 +577,7 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, onAcce
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [activeName, activeGroupId, activeConnectionIndex]);
+  }, [activeName, activeGroupId, activeConnectionIndex, handleUndo, handleRedo]);
 
   useEffect(() => {
     if (authLoading) return;
@@ -541,7 +607,7 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, onAcce
         }
       }
       if (cached) {
-        dispatch({ type: 'SET_STATE', payload: cached });
+        dispatch({ type: 'SET_STATE', payload: cached, clearHistory: true });
         setDataProvenance('cache');
         recordCanvasDebugEvent({
           source: 'load',
@@ -568,7 +634,7 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, onAcce
         .then((result) => {
           if (!current) return;
           if (result.success && result.data) {
-            dispatch({ type: 'SET_STATE', payload: result.data });
+            dispatch({ type: 'SET_STATE', payload: result.data, clearHistory: true });
             setDataProvenance(result.promotedAnonymousDraft ? 'cache' : 'server');
             recordCanvasDebugEvent({
               source: 'load',
@@ -1020,6 +1086,7 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, onAcce
             dispatch({
               type: 'UPDATE_DESIGN_GROUP',
               id: groupId,
+              recordHistory: false,
               updates: {
                 uidata: {
                   ...group.uidata,
@@ -1318,6 +1385,7 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, onAcce
         dispatch({ type: 'ADD_OBJECT', payload: newObj });
         dispatch({
           type: 'ADD_CONNECTION',
+          recordHistory: false,
           payload: {
             name: '',
             connectionType: selectedConnectionType,
@@ -1703,6 +1771,7 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, onAcce
   >(new Map());
   const applyCoBuildPatchRef = useRef<(patch: CanvasPatchProposal, patchId?: string) => void>(() => {});
   applyCoBuildPatchRef.current = (patch: CanvasPatchProposal, patchId?: string) => {
+    const previousObjectCount = canvasState.objects.length;
     if (patchId) {
       coBuildUndoSnapshotsRef.current.set(patchId, {
         objects: canvasState.objects.map((o) => ({ ...o })),
@@ -1756,6 +1825,7 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, onAcce
     let addedNodeCount = 0;
     let addedEdgeCount = 0;
     let lastAddedName: string | null = null;
+    const addedNodeRects: Array<{ x: number; y: number; width: number; height: number }> = [];
 
     const allPlannedEdges = [
       ...nextConnections.map((c) => getConnectionEndpoints(c)),
@@ -1809,6 +1879,12 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, onAcce
       };
       nextObjects.push(newObj);
       existingByName.set(newObj.name, newObj);
+      addedNodeRects.push({
+        x: newObj.x,
+        y: newObj.y,
+        width: newObj.width,
+        height: newObj.height,
+      });
       addedNodeCount += 1;
       lastAddedName = newObj.name;
     }
@@ -1861,6 +1937,7 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, onAcce
 
     dispatch({
       type: 'SET_STATE',
+      recordHistory: true,
       payload: {
         objects: nextObjects,
         connections: nextConnections,
@@ -1883,9 +1960,45 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, onAcce
         ? `Applied: ${patch.summary}`
         : `Updated existing node details: ${patch.summary}`,
     );
-    setTimeout(() => {
-      fitToViewportRef.current();
-    }, 80);
+
+    const stageW = containerRef.current?.offsetWidth || stageDimensions.width;
+    const stageH = containerRef.current?.offsetHeight || stageDimensions.height;
+    const leftInset = getDesktopLeftInset();
+    const chatSidebarEl =
+      typeof document !== 'undefined'
+        ? (document.querySelector('[data-testid="chat-sidebar-container"]') as HTMLElement | null)
+        : null;
+    const rightInset =
+      chatSidebarEl && stageW >= 768 && chatSidebarEl.offsetWidth > 40
+        ? chatSidebarEl.offsetWidth + 16
+        : 0;
+
+    const cameraAdjustment = computePostPatchViewportAdjustment({
+      previousObjectCount,
+      addedNodes: addedNodeRects,
+      stage: { x: canvasState.x, y: canvasState.y, scale },
+      viewport: {
+        width: stageW,
+        height: stageH,
+        leftInset,
+        rightInset,
+        topInset: 16,
+        bottomInset: 56,
+      },
+    });
+
+    if (cameraAdjustment.action === 'fit') {
+      didAutoFitRef.current = localCacheKey;
+      setTimeout(() => {
+        fitToViewportRef.current();
+      }, 80);
+    } else if (cameraAdjustment.action === 'pan') {
+      didAutoFitRef.current = localCacheKey;
+      dispatch({
+        type: 'UPDATE_STAGE',
+        payload: { x: cameraAdjustment.x, y: cameraAdjustment.y },
+      });
+    }
   };
 
   const undoCoBuildPatchRef = useRef<(patchId: string) => void>(() => {});
@@ -1895,6 +2008,7 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, onAcce
     coBuildUndoSnapshotsRef.current.delete(patchId);
     dispatch({
       type: 'SET_STATE',
+      recordHistory: true,
       payload: {
         objects: snapshot.objects,
         connections: snapshot.connections,
@@ -1909,9 +2023,6 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, onAcce
       detail: `Restored ${snapshot.objects.length} nodes · ${snapshot.connections.length} edges`,
     });
     toast.info('Reverted canvas step');
-    setTimeout(() => {
-      fitToViewportRef.current();
-    }, 80);
   };
 
   useEffect(() => {
@@ -2017,26 +2128,54 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, onAcce
             : 'md:translate-x-0'
         } ${isResizingLeftPanel ? 'transition-none' : 'md:transition-transform md:duration-200 md:ease-out'}`}
       >
-        {/* Desktop Panel Header with Collapse Toggle */}
+        {/* Desktop Panel Header with Undo/Redo & Collapse Toggle */}
         <div
           aria-hidden={desktopPanelCollapsed}
-          className="hidden md:flex items-center justify-between px-4 py-2 border-b border-gray-200 dark:border-neutral-700 bg-gray-100/80 dark:bg-neutral-800/90 shrink-0"
+          className="hidden md:flex items-center justify-between px-3 py-2 border-b border-gray-200 dark:border-neutral-700 bg-gray-100/80 dark:bg-neutral-800/90 shrink-0"
         >
-          <span className="text-[11px] font-bold tracking-wider text-gray-500 dark:text-gray-400 whitespace-nowrap">TOOL PANEL</span>
-          <button
-            type="button"
-            tabIndex={desktopPanelCollapsed ? -1 : 0}
-            data-testid="collapse-tool-panel-button"
-            onClick={toggleDesktopPanelCollapsed}
-            title="Collapse tool panel"
-            aria-label="Collapse tool panel"
-            className="p-1 rounded-md text-gray-500 hover:text-gray-800 dark:text-gray-400 dark:hover:text-gray-100 hover:bg-gray-200/70 dark:hover:bg-neutral-700 transition-colors"
-          >
-            <PanelLeftClose size={15} />
-          </button>
+          <span className="text-[11px] font-bold tracking-wider text-gray-500 dark:text-gray-400 whitespace-nowrap pl-1">TOOL PANEL</span>
+          <div className="flex items-center gap-0.5">
+            {!desktopPanelCollapsed && (
+              <>
+                <button
+                  type="button"
+                  data-testid="canvas-undo-button"
+                  onClick={handleUndo}
+                  disabled={!canUndo}
+                  aria-label="Undo"
+                  title={canUndo ? `Undo (⌘Z / Ctrl+Z) · ${historyState.past.length} step${historyState.past.length === 1 ? '' : 's'}` : 'Nothing to undo (⌘Z / Ctrl+Z)'}
+                  className="p-1 rounded-md text-gray-600 hover:text-gray-900 dark:text-gray-300 dark:hover:text-white hover:bg-gray-200/70 dark:hover:bg-neutral-700 disabled:opacity-35 disabled:hover:bg-transparent transition-colors"
+                >
+                  <Undo2 size={14} />
+                </button>
+                <button
+                  type="button"
+                  data-testid="canvas-redo-button"
+                  onClick={handleRedo}
+                  disabled={!canRedo}
+                  aria-label="Redo"
+                  title={canRedo ? `Redo (⌘⇧Z / Ctrl+Y) · ${historyState.future.length} step${historyState.future.length === 1 ? '' : 's'}` : 'Nothing to redo (⌘⇧Z / Ctrl+Y)'}
+                  className="p-1 rounded-md text-gray-600 hover:text-gray-900 dark:text-gray-300 dark:hover:text-white hover:bg-gray-200/70 dark:hover:bg-neutral-700 disabled:opacity-35 disabled:hover:bg-transparent transition-colors"
+                >
+                  <Redo2 size={14} />
+                </button>
+              </>
+            )}
+            <button
+              type="button"
+              tabIndex={desktopPanelCollapsed ? -1 : 0}
+              data-testid="collapse-tool-panel-button"
+              onClick={toggleDesktopPanelCollapsed}
+              title="Collapse tool panel"
+              aria-label="Collapse tool panel"
+              className="p-1 rounded-md text-gray-500 hover:text-gray-800 dark:text-gray-400 dark:hover:text-gray-100 hover:bg-gray-200/70 dark:hover:bg-neutral-700 transition-colors"
+            >
+              <PanelLeftClose size={15} />
+            </button>
+          </div>
         </div>
-        {/* Mobile Toolbar: panel toggle + Save */}
-        <div className="md:hidden flex items-center justify-between gap-3 w-full px-3 py-2 border-b border-gray-200 dark:border-neutral-700 bg-gray-100 dark:bg-neutral-700">
+        {/* Mobile Toolbar: panel toggle + Undo/Redo + Save */}
+        <div className="md:hidden flex items-center justify-between gap-2 w-full px-3 py-2 border-b border-gray-200 dark:border-neutral-700 bg-gray-100 dark:bg-neutral-700">
           <button
             type="button"
             onClick={() => setMobilePanelExpanded(!mobilePanelExpanded)}
@@ -2046,25 +2185,49 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, onAcce
             <span>TOOL PANEL</span>
             {mobilePanelExpanded ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
           </button>
-          <button
-            type="button"
-            data-testid="canvas-save-button-mobile"
-            onClick={handleSave}
-            disabled={saving}
-            aria-label={isReadOnlyShowcase ? 'Save Copy to Your Account' : 'Save Design'}
-            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold text-white shadow-sm transition-colors disabled:opacity-70 ${
-              isReadOnlyShowcase
-                ? 'bg-teal-600 hover:bg-teal-700 active:bg-teal-800'
-                : 'bg-blue-600 hover:bg-blue-700 active:bg-blue-800'
-            }`}
-          >
-            {saving ? (
-              <svg className="animate-spin w-3.5 h-3.5" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" stroke="white" strokeWidth="4" fill="none" opacity="0.3"/><path d="M12 2a10 10 0 0 1 10 10" stroke="white" strokeWidth="4" fill="none"/></svg>
-            ) : (
-              <Save size={14} />
-            )}
-            <span>{saving ? 'Saving…' : saveSuccess ? 'Saved' : isReadOnlyShowcase ? 'Save Copy' : 'Save'}</span>
-          </button>
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              data-testid="canvas-undo-button-mobile"
+              onClick={handleUndo}
+              disabled={!canUndo}
+              aria-label="Undo"
+              title="Undo"
+              className="p-1.5 rounded-lg bg-white dark:bg-neutral-800 border border-gray-200 dark:border-neutral-600 text-gray-700 dark:text-gray-200 disabled:opacity-40 transition-colors"
+            >
+              <Undo2 size={14} />
+            </button>
+            <button
+              type="button"
+              data-testid="canvas-redo-button-mobile"
+              onClick={handleRedo}
+              disabled={!canRedo}
+              aria-label="Redo"
+              title="Redo"
+              className="p-1.5 rounded-lg bg-white dark:bg-neutral-800 border border-gray-200 dark:border-neutral-600 text-gray-700 dark:text-gray-200 disabled:opacity-40 transition-colors"
+            >
+              <Redo2 size={14} />
+            </button>
+            <button
+              type="button"
+              data-testid="canvas-save-button-mobile"
+              onClick={handleSave}
+              disabled={saving}
+              aria-label={isReadOnlyShowcase ? 'Save Copy to Your Account' : 'Save Design'}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold text-white shadow-sm transition-colors disabled:opacity-70 ${
+                isReadOnlyShowcase
+                  ? 'bg-teal-600 hover:bg-teal-700 active:bg-teal-800'
+                  : 'bg-blue-600 hover:bg-blue-700 active:bg-blue-800'
+              }`}
+            >
+              {saving ? (
+                <svg className="animate-spin w-3.5 h-3.5" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" stroke="white" strokeWidth="4" fill="none" opacity="0.3"/><path d="M12 2a10 10 0 0 1 10 10" stroke="white" strokeWidth="4" fill="none"/></svg>
+              ) : (
+                <Save size={14} />
+              )}
+              <span>{saving ? 'Saving…' : saveSuccess ? 'Saved' : isReadOnlyShowcase ? 'Save Copy' : 'Save'}</span>
+            </button>
+          </div>
         </div>
         
         {/* Collapsible Content */}
@@ -2357,13 +2520,13 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, onAcce
                 const obj = JSON.parse(patchJson);
                 if (obj.items && Array.isArray(obj.items)) {
                   const { objects, connections, designGroups } = transformFromBackendSchema(obj);
-                  dispatch({ type: 'SET_STATE', payload: { objects, connections, designGroups } });
+                  dispatch({ type: 'SET_STATE', recordHistory: true, payload: { objects, connections, designGroups } });
                   setDataProvenance('dirty');
                   setPatchError('');
                   recordCanvasDebugEvent({ source: 'canvas', phase: 'patch-applied', status: 'ok', detail: `${objects.length} nodes` });
                 } else if (obj.objects && Array.isArray(obj.objects) && obj.connections && Array.isArray(obj.connections)) {
                   const designGroups = obj.designGroups || [];
-                  dispatch({ type: 'SET_STATE', payload: { objects: obj.objects, connections: obj.connections, designGroups } });
+                  dispatch({ type: 'SET_STATE', recordHistory: true, payload: { objects: obj.objects, connections: obj.connections, designGroups } });
                   setDataProvenance('dirty');
                   setPatchError('');
                   recordCanvasDebugEvent({ source: 'canvas', phase: 'patch-applied', status: 'ok', detail: `${obj.objects.length} nodes` });
@@ -2441,19 +2604,47 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, onAcce
         }
         className="w-full flex-1 min-w-0 md:w-full md:h-full relative bg-[radial-gradient(#e5e7eb_1px,transparent_1px)] dark:bg-[radial-gradient(#475569_1px,transparent_1px)] [background-size:20px_20px] overflow-hidden"
       >
-        {/* Desktop Expand Tool Panel Button (shown when collapsed) */}
+        {/* Desktop Collapsed Top-Left Controls: Expand Tools + Undo/Redo */}
         {desktopPanelCollapsed && (
-          <button
-            type="button"
-            data-testid="expand-tool-panel-button"
-            onClick={toggleDesktopPanelCollapsed}
-            title="Expand tool panel"
-            aria-label="Expand tool panel"
-            className="hidden md:inline-flex items-center gap-1.5 absolute top-3 left-3 z-30 px-2.5 py-1.5 rounded-xl bg-white/90 dark:bg-neutral-900/90 backdrop-blur-md border border-gray-200 dark:border-neutral-700 shadow-lg text-xs font-semibold text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-neutral-800 transition-colors"
+          <div
+            onMouseDown={(e) => e.stopPropagation()}
+            className="hidden md:inline-flex items-center gap-1 absolute top-3 left-3 z-30 p-1 rounded-xl bg-white/90 dark:bg-neutral-900/90 backdrop-blur-md border border-gray-200 dark:border-neutral-700 shadow-lg"
           >
-            <PanelLeftOpen size={15} />
-            <span>Tools</span>
-          </button>
+            <button
+              type="button"
+              data-testid="expand-tool-panel-button"
+              onClick={toggleDesktopPanelCollapsed}
+              title="Expand tool panel"
+              aria-label="Expand tool panel"
+              className="inline-flex items-center gap-1.5 px-2 py-1 rounded-lg text-xs font-semibold text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-neutral-800 transition-colors"
+            >
+              <PanelLeftOpen size={15} />
+              <span>Tools</span>
+            </button>
+            <span className="h-4 w-px bg-gray-200 dark:bg-neutral-700" aria-hidden="true" />
+            <button
+              type="button"
+              data-testid="canvas-undo-button"
+              onClick={handleUndo}
+              disabled={!canUndo}
+              aria-label="Undo"
+              title={canUndo ? `Undo (⌘Z / Ctrl+Z) · ${historyState.past.length} step${historyState.past.length === 1 ? '' : 's'}` : 'Nothing to undo (⌘Z / Ctrl+Z)'}
+              className="p-1.5 rounded-lg text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-neutral-800 disabled:opacity-35 disabled:hover:bg-transparent transition-colors"
+            >
+              <Undo2 size={15} />
+            </button>
+            <button
+              type="button"
+              data-testid="canvas-redo-button"
+              onClick={handleRedo}
+              disabled={!canRedo}
+              aria-label="Redo"
+              title={canRedo ? `Redo (⌘⇧Z / Ctrl+Y) · ${historyState.future.length} step${historyState.future.length === 1 ? '' : 's'}` : 'Nothing to redo (⌘⇧Z / Ctrl+Y)'}
+              className="p-1.5 rounded-lg text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-neutral-800 disabled:opacity-35 disabled:hover:bg-transparent transition-colors"
+            >
+              <Redo2 size={15} />
+            </button>
+          </div>
         )}
         <div className="absolute bottom-4 left-4 md:bottom-auto md:left-auto md:top-4 md:right-4 flex gap-2 z-[1001]">
            {(activeName || activeGroupId) && (
@@ -2482,7 +2673,7 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, onAcce
             } ${
               anyRightDrawerOpen
                 ? desktopPanelCollapsed
-                  ? 'left-1/2 -translate-x-1/2 max-w-[calc(100%-24px)] justify-center md:left-24 md:translate-x-0 md:max-w-[calc(100%-616px)] md:justify-start'
+                  ? 'left-1/2 -translate-x-1/2 max-w-[calc(100%-24px)] justify-center md:left-44 md:translate-x-0 md:max-w-[calc(100%-696px)] md:justify-start'
                   : 'left-1/2 -translate-x-1/2 max-w-[calc(100%-24px)] justify-center md:left-[calc(var(--canvas-left-inset)+16px)] md:translate-x-0 md:max-w-[calc(100%-var(--canvas-left-inset)-536px)] md:justify-start'
                 : 'left-1/2 -translate-x-1/2 max-w-[calc(100%-24px)] md:left-[calc(50%+var(--canvas-left-inset)/2)] md:max-w-[calc(100%-var(--canvas-left-inset)-96px)] justify-center'
             }`}
@@ -3458,6 +3649,7 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, onAcce
                 dispatch({
                   type: 'UPDATE_DESIGN_GROUP',
                   id: editingGroupId!,
+                  coalesceKey: `group-name:${editingGroupId}`,
                   updates: { displayName: e.target.value }
                 });
               }}
@@ -3563,7 +3755,7 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, onAcce
             }}
             onSaveADR={(input) => {
               const nextContext = upsertCustomADR(canvasState.context, input);
-              dispatch({ type: 'SET_STATE', payload: { context: nextContext } });
+              dispatch({ type: 'SET_STATE', recordHistory: true, payload: { context: nextContext } });
               toast.success(
                 isReadOnlyShowcase
                   ? `Saved ADR "${input.title.trim()}" locally in your browser.`
@@ -3572,7 +3764,7 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, onAcce
             }}
             onDeleteADR={(adr) => {
               const nextContext = deleteADR(canvasState.context, adr);
-              dispatch({ type: 'SET_STATE', payload: { context: nextContext } });
+              dispatch({ type: 'SET_STATE', recordHistory: true, payload: { context: nextContext } });
               toast.success(
                 isReadOnlyShowcase
                   ? `Removed ${adr.id} locally in your browser.`
@@ -3624,11 +3816,7 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, onAcce
                 flowDraft,
                 editingFlowName,
               );
-              updatedObjects.forEach((nextObj, idx) => {
-                if (nextObj !== canvasState.objects[idx]) {
-                  updateObject(nextObj.name, { context: nextObj.context });
-                }
-              });
+              dispatch({ type: 'SET_STATE', recordHistory: true, payload: { objects: updatedObjects } });
               const savedName = flowDraft.name.trim();
               const nextFlows = extractCanvasFlows(updatedObjects, canvasState.connections, canvasState.context);
               const created = nextFlows.find(
@@ -3650,11 +3838,7 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, onAcce
                       canvasState.objects,
                       editingFlowName,
                     );
-                    updatedObjects.forEach((nextObj, idx) => {
-                      if (nextObj !== canvasState.objects[idx]) {
-                        updateObject(nextObj.name, { context: nextObj.context });
-                      }
-                    });
+                    dispatch({ type: 'SET_STATE', recordHistory: true, payload: { objects: updatedObjects } });
                     toast.success(
                       isReadOnlyShowcase
                         ? `Removed flow "${editingFlowName}" locally in your browser.`
