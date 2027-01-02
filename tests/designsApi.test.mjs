@@ -107,3 +107,24 @@ test('PATCH /api/designs/[id]/visibility validates payload and proxies bearer to
   assert.equal(okJson.success, true);
   assert.equal(okJson.isPublic, true);
 });
+
+test('GET /api/designs falls back to public read when a stale bearer token gets 401', async (t) => {
+  const calls = [];
+  t.mock.method(globalThis, 'fetch', async (_url, init) => {
+    const hasAuth = Boolean(init?.headers?.Authorization);
+    calls.push(hasAuth);
+    if (hasAuth) return Response.json({ message: 'Invalid token' }, { status: 401 });
+    return Response.json({ designs: [{ id: validId, name: 'Public Showcase' }], total: 1 });
+  });
+
+  const res = await designsRoute.GET(
+    new Request('https://nighutlabs.dev/api/designs', {
+      headers: { Authorization: 'Bearer expired-token' },
+    }),
+  );
+  assert.equal(res.status, 200);
+  const body = await res.json();
+  assert.equal(body.success, true);
+  assert.equal(body.total, 1);
+  assert.deepEqual(calls, [true, false]);
+});

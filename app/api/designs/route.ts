@@ -31,11 +31,21 @@ export async function GET(request: Request): Promise<Response> {
   const endpoint = new URL(`${base.pathname.replace(/\/$/, '')}/api/v1/designs`, base);
 
   try {
-    const upstream = await fetch(endpoint, {
+    let upstream = await fetch(endpoint, {
       method: 'GET',
       headers,
       cache: 'no-store',
     });
+
+    // If a stale/expired mobile JWT was rejected with 401 on a public-capable read,
+    // fall back to an anonymous public list fetch so /mydesigns never breaks on expired tabs.
+    if (upstream.status === 401 && headers.Authorization) {
+      upstream = await fetch(endpoint, {
+        method: 'GET',
+        headers: { 'Content-Type': 'application/json' },
+        cache: 'no-store',
+      });
+    }
 
     if (!upstream.ok) {
       return Response.json(
