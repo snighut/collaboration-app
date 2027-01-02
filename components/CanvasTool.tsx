@@ -21,6 +21,8 @@ import {
   hasPendingCanvasPatch,
   type CanvasPatchProposal,
   type LiveCanvasContext,
+  type SelectedCanvasConnection,
+  type SelectedCanvasFlow,
 } from '../lib/canvasCoBuild';
 import type { NodeRuntimeSpec } from '../lib/nodeInspector';
 import {
@@ -185,16 +187,79 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, onAcce
     setEditingFlowName(null);
   }, [localCacheKey]);
 
+  const [activeConnectionIndex, setActiveConnectionIndex] = useState<number | null>(null);
+
+  const selectedConnection: SelectedCanvasConnection | null = useMemo(() => {
+    if (activeConnectionIndex === null) return null;
+    const conn = canvasState.connections[activeConnectionIndex];
+    if (!conn) return null;
+    const { from, to } = getConnectionEndpoints(conn);
+    if (!from || !to) return null;
+    const fromObj = canvasState.objects.find((o) => o.name === from);
+    const toObj = canvasState.objects.find((o) => o.name === to);
+    return {
+      from,
+      to,
+      ...(fromObj?.displayName ? { fromDisplayName: fromObj.displayName } : {}),
+      ...(toObj?.displayName ? { toDisplayName: toObj.displayName } : {}),
+      ...(conn.name ? { label: conn.name } : {}),
+      ...(conn.connectionType ? { connectionType: String(conn.connectionType) } : {}),
+    };
+  }, [activeConnectionIndex, canvasState.connections, canvasState.objects]);
+
+  const selectedFlow: SelectedCanvasFlow | null = useMemo(() => {
+    if (!activeFlow) return null;
+    const objByName = new Map(canvasState.objects.map((o) => [o.name, o]));
+    const orderedIndices = [...activeFlow.connectionIndices].sort(
+      (a, b) => (activeFlow.stepMap[a] ?? 999) - (activeFlow.stepMap[b] ?? 999),
+    );
+    const steps: SelectedCanvasConnection[] = orderedIndices
+      .map((idx) => {
+        const conn = canvasState.connections[idx];
+        if (!conn) return null;
+        const { from, to } = getConnectionEndpoints(conn);
+        if (!from || !to) return null;
+        const fromObj = objByName.get(from);
+        const toObj = objByName.get(to);
+        return {
+          from,
+          to,
+          ...(fromObj?.displayName ? { fromDisplayName: fromObj.displayName } : {}),
+          ...(toObj?.displayName ? { toDisplayName: toObj.displayName } : {}),
+          ...(conn.name ? { label: conn.name } : {}),
+          ...(conn.connectionType ? { connectionType: String(conn.connectionType) } : {}),
+        };
+      })
+      .filter((s): s is SelectedCanvasConnection => Boolean(s))
+      .slice(0, 40);
+    return {
+      name: activeFlow.name,
+      nodeNames: activeFlow.nodeNames.slice(0, 30),
+      steps,
+      ...(activeFlow.invariant ? { invariant: activeFlow.invariant.slice(0, 280) } : {}),
+      ...(activeFlow.enforcement ? { enforcement: activeFlow.enforcement.slice(0, 280) } : {}),
+      ...(activeFlow.recovery ? { recovery: activeFlow.recovery.slice(0, 280) } : {}),
+    };
+  }, [activeFlow, canvasState.connections, canvasState.objects]);
+
   useEffect(() => {
     if (!activeName) {
       setInspectedNodeName(null);
     }
+    const activeObj = activeName
+      ? canvasState.objects.find((o) => o.name === activeName)
+      : undefined;
     window.dispatchEvent(
       new CustomEvent('nighutlabs:canvas-selection', {
-        detail: { selectedNodeName: activeName },
+        detail: {
+          selectedNodeName: activeName,
+          selectedNodeDisplayName: activeObj?.displayName || activeName || null,
+          selectedConnection,
+          selectedFlow,
+        },
       }),
     );
-  }, [activeName]);
+  }, [activeName, selectedConnection, selectedFlow, canvasState.objects]);
 
   // Broadcast live in-memory canvas state (even when unsaved / ground zero) so Chat co-builder stays synced
   const liveCanvasRef = useRef<LiveCanvasContext>({ nodes: [], connections: [] });
@@ -211,15 +276,22 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, onAcce
       })),
       connections: canvasState.connections.slice(0, 80).map((c) => {
         const { from, to } = getConnectionEndpoints(c);
-        return { from, to, ...(c.name ? { label: c.name } : {}) };
+        return {
+          from,
+          to,
+          ...(c.name ? { label: c.name } : {}),
+          ...(c.connectionType ? { connectionType: String(c.connectionType) } : {}),
+        };
       }),
       ...(activeName ? { selectedNodeName: activeName } : {}),
+      ...(selectedConnection ? { selectedConnection } : {}),
+      ...(selectedFlow ? { selectedFlow } : {}),
     };
     liveCanvasRef.current = liveCanvas;
     window.dispatchEvent(
       new CustomEvent('nighutlabs:live-canvas', { detail: liveCanvas }),
     );
-  }, [canvasState.name, canvasState.objects, canvasState.connections, activeName]);
+  }, [canvasState.name, canvasState.objects, canvasState.connections, activeName, selectedConnection, selectedFlow]);
 
   useEffect(() => {
     const handleRequestLiveCanvas = () => {
@@ -230,7 +302,6 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, onAcce
     window.addEventListener('nighutlabs:request-live-canvas', handleRequestLiveCanvas);
     return () => window.removeEventListener('nighutlabs:request-live-canvas', handleRequestLiveCanvas);
   }, []);
-  const [activeConnectionIndex, setActiveConnectionIndex] = useState<number | null>(null);
   const [hoveredConnectionIndex, setHoveredConnectionIndex] = useState<number | null>(null);
   const [editingConnectionIndex, setEditingConnectionIndex] = useState<number | null>(null);
   const [connectionEditWorldPos, setConnectionEditWorldPos] = useState<{ x: number; y: number } | null>(null);

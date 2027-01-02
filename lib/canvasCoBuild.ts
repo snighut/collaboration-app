@@ -1,6 +1,24 @@
 import type { AssetType, CanvasObject } from '../types';
 import { ARCHITECTURE_COMPONENTS } from '../constants';
 
+export interface SelectedCanvasConnection {
+  from: string;
+  to: string;
+  fromDisplayName?: string;
+  toDisplayName?: string;
+  label?: string;
+  connectionType?: string;
+}
+
+export interface SelectedCanvasFlow {
+  name: string;
+  nodeNames: string[];
+  steps: SelectedCanvasConnection[];
+  invariant?: string;
+  enforcement?: string;
+  recovery?: string;
+}
+
 export interface LiveCanvasContext {
   name?: string;
   nodes: Array<{
@@ -13,8 +31,11 @@ export interface LiveCanvasContext {
     from: string;
     to: string;
     label?: string;
+    connectionType?: string;
   }>;
   selectedNodeName?: string;
+  selectedConnection?: SelectedCanvasConnection;
+  selectedFlow?: SelectedCanvasFlow;
 }
 
 export interface CanvasPatchNode {

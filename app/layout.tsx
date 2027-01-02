@@ -80,7 +80,7 @@ export default function RootLayout({
         <StaleDeployRecovery />
         <ThemeProvider>
           <AuthProvider>{children}</AuthProvider>
-          <Toaster />
+          <Toaster position="bottom-left" />
         </ThemeProvider>
       </body>
     </html>
