@@ -353,3 +353,155 @@ export function isDiscoveryClarificationReply(
   const hasNumberedList = /(?:^|\n)\s*1\.\s+[\s\S]*?(?:\n)\s*2\.\s+/.test(content);
   return (hasQuestions && hasNumberedList) || (mentionsDefaults && hasQuestions);
 }
+
+const PENDING_PATCH_STORAGE_KEY = 'nighutlabs:pending-canvas-patch';
+const PENDING_CHAT_STORAGE_KEY = 'nighutlabs:pending-chat-handoff';
+const PENDING_HANDOFF_TTL_MS = 2 * 60 * 1000;
+
+export interface PendingCanvasPatch {
+  patch: CanvasPatchProposal;
+  patchId?: string;
+  createdAt: number;
+}
+
+export interface StashedChatMessage {
+  id: string;
+  role: 'user' | 'assistant';
+  content: string;
+  timestamp: string;
+  attachmentName?: string;
+  includeInContext?: boolean;
+  designId?: string;
+}
+
+export interface PendingChatHandoff {
+  ownerId: string | null;
+  messages: StashedChatMessage[];
+  appliedPatchIds: Record<string, boolean>;
+  scaleConstraint: string | null;
+  cloudConstraint: string | null;
+  priorityConstraints: string[];
+  coBuildMode: boolean;
+  createdAt: number;
+}
+
+type StorageLike = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
+
+export function stashPendingCanvasPatch(
+  storage: StorageLike | null | undefined,
+  payload: { patch: CanvasPatchProposal; patchId?: string },
+  now = Date.now(),
+): void {
+  if (!storage) return;
+  try {
+    const entry: PendingCanvasPatch = {
+      patch: payload.patch,
+      ...(payload.patchId ? { patchId: payload.patchId } : {}),
+      createdAt: now,
+    };
+    storage.setItem(PENDING_PATCH_STORAGE_KEY, JSON.stringify(entry));
+  } catch {
+    // Ignore quota/private-mode storage errors
+  }
+}
+
+export function hasPendingCanvasPatch(
+  storage: StorageLike | null | undefined,
+  now = Date.now(),
+): boolean {
+  if (!storage) return false;
+  try {
+    const raw = storage.getItem(PENDING_PATCH_STORAGE_KEY);
+    if (!raw) return false;
+    const parsed = JSON.parse(raw) as Partial<PendingCanvasPatch>;
+    if (!parsed?.patch || typeof parsed.createdAt !== 'number') return false;
+    if (now - parsed.createdAt > PENDING_HANDOFF_TTL_MS) {
+      storage.removeItem(PENDING_PATCH_STORAGE_KEY);
+      return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function consumePendingCanvasPatch(
+  storage: StorageLike | null | undefined,
+  now = Date.now(),
+): PendingCanvasPatch | null {
+  if (!storage) return null;
+  try {
+    const raw = storage.getItem(PENDING_PATCH_STORAGE_KEY);
+    if (!raw) return null;
+    storage.removeItem(PENDING_PATCH_STORAGE_KEY);
+    const parsed = JSON.parse(raw) as Partial<PendingCanvasPatch>;
+    if (!parsed?.patch || typeof parsed.createdAt !== 'number') return null;
+    if (now - parsed.createdAt > PENDING_HANDOFF_TTL_MS) return null;
+    return {
+      patch: parsed.patch,
+      ...(typeof parsed.patchId === 'string' ? { patchId: parsed.patchId } : {}),
+      createdAt: parsed.createdAt,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function stashPendingChatHandoff(
+  storage: StorageLike | null | undefined,
+  handoff: Omit<PendingChatHandoff, 'createdAt'>,
+  now = Date.now(),
+): void {
+  if (!storage) return;
+  try {
+    const entry: PendingChatHandoff = {
+      ...handoff,
+      createdAt: now,
+    };
+    storage.setItem(PENDING_CHAT_STORAGE_KEY, JSON.stringify(entry));
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export function consumePendingChatHandoff(
+  storage: StorageLike | null | undefined,
+  currentOwnerId: string | null,
+  now = Date.now(),
+): PendingChatHandoff | null {
+  if (!storage) return null;
+  try {
+    const raw = storage.getItem(PENDING_CHAT_STORAGE_KEY);
+    if (!raw) return null;
+    storage.removeItem(PENDING_CHAT_STORAGE_KEY);
+    const parsed = JSON.parse(raw) as Partial<PendingChatHandoff>;
+    if (
+      !Array.isArray(parsed?.messages) ||
+      typeof parsed.createdAt !== 'number' ||
+      now - parsed.createdAt > PENDING_HANDOFF_TTL_MS
+    ) {
+      return null;
+    }
+    const stashedOwner = typeof parsed.ownerId === 'string' ? parsed.ownerId : null;
+    if (stashedOwner !== currentOwnerId) {
+      return null;
+    }
+    return {
+      ownerId: stashedOwner,
+      messages: parsed.messages,
+      appliedPatchIds:
+        parsed.appliedPatchIds && typeof parsed.appliedPatchIds === 'object'
+          ? parsed.appliedPatchIds
+          : {},
+      scaleConstraint: typeof parsed.scaleConstraint === 'string' ? parsed.scaleConstraint : null,
+      cloudConstraint: typeof parsed.cloudConstraint === 'string' ? parsed.cloudConstraint : null,
+      priorityConstraints: Array.isArray(parsed.priorityConstraints)
+        ? parsed.priorityConstraints.filter((p): p is string => typeof p === 'string')
+        : [],
+      coBuildMode: parsed.coBuildMode !== false,
+      createdAt: parsed.createdAt,
+    };
+  } catch {
+    return null;
+  }
+}

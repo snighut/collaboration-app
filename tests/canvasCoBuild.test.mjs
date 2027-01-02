@@ -168,3 +168,82 @@ test('isDiscoveryClarificationReply identifies clarifying question turns without
   assert.equal(coBuild.isDiscoveryClarificationReply(discoveryText, true), false);
   assert.equal(coBuild.isDiscoveryClarificationReply('Sure, here is a joke about cats.', false), false);
 });
+
+function createMemoryStorage() {
+  const map = new Map();
+  return {
+    getItem: (k) => (map.has(k) ? map.get(k) : null),
+    setItem: (k, v) => map.set(k, String(v)),
+    removeItem: (k) => map.delete(k),
+  };
+}
+
+test('pending canvas patch handoff supports peek, single consume, and TTL expiration', () => {
+  const storage = createMemoryStorage();
+  const patch = {
+    summary: 'Add Envoy Gateway',
+    addNodes: [{ name: 'EnvoyGateway', displayName: 'Envoy Gateway', type: 'api-gateway' }],
+    addConnections: [],
+  };
+
+  coBuild.stashPendingCanvasPatch(storage, { patch, patchId: 'msg-1' }, 1_000);
+  assert.equal(coBuild.hasPendingCanvasPatch(storage, 2_000), true);
+
+  const consumed = coBuild.consumePendingCanvasPatch(storage, 2_000);
+  assert.ok(consumed);
+  assert.equal(consumed.patchId, 'msg-1');
+  assert.equal(consumed.patch.summary, 'Add Envoy Gateway');
+  // Single-use consume
+  assert.equal(coBuild.hasPendingCanvasPatch(storage, 2_000), false);
+  assert.equal(coBuild.consumePendingCanvasPatch(storage, 2_000), null);
+
+  // TTL expiration (> 2 minutes)
+  coBuild.stashPendingCanvasPatch(storage, { patch, patchId: 'msg-2' }, 1_000);
+  assert.equal(coBuild.hasPendingCanvasPatch(storage, 200_000), false);
+  assert.equal(coBuild.consumePendingCanvasPatch(storage, 200_000), null);
+});
+
+test('pending chat handoff restores for matching owner and rejects mismatched owner', () => {
+  const storage = createMemoryStorage();
+  coBuild.stashPendingChatHandoff(
+    storage,
+    {
+      ownerId: 'user-123',
+      messages: [
+        { id: '1', role: 'user', content: 'Design a URL shortener', timestamp: '2027-01-01T00:00:00.000Z', includeInContext: true },
+        { id: '2', role: 'assistant', content: 'Step 1: Add Envoy', timestamp: '2027-01-01T00:00:02.000Z', includeInContext: true },
+      ],
+      appliedPatchIds: { '2': true },
+      scaleConstraint: 'Growth (50k RPS)',
+      cloudConstraint: 'AWS',
+      priorityConstraints: ['Low Latency'],
+      coBuildMode: true,
+    },
+    10_000,
+  );
+
+  // Mismatched owner gets null (and clears the stashed entry)
+  assert.equal(coBuild.consumePendingChatHandoff(storage, 'other-user', 11_000), null);
+
+  // Matching owner restores cleanly
+  coBuild.stashPendingChatHandoff(
+    storage,
+    {
+      ownerId: null,
+      messages: [
+        { id: '1', role: 'user', content: 'Design a chat app', timestamp: '2027-01-01T00:00:00.000Z', includeInContext: true },
+      ],
+      appliedPatchIds: { '2': true },
+      scaleConstraint: null,
+      cloudConstraint: null,
+      priorityConstraints: [],
+      coBuildMode: true,
+    },
+    10_000,
+  );
+  const restored = coBuild.consumePendingChatHandoff(storage, null, 12_000);
+  assert.ok(restored);
+  assert.equal(restored.messages.length, 1);
+  assert.equal(restored.appliedPatchIds['2'], true);
+  assert.equal(coBuild.consumePendingChatHandoff(storage, null, 12_000), null);
+});
