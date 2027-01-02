@@ -764,7 +764,13 @@ const ChatSidebar: React.FC<{
                 />
                 <span>
                   Use local Qwen
-                  {!isSignedIn ? ' (sign in for Gemini)' : !effectiveUseQwen ? ' · using Gemini' : ''}
+                  {authLoading
+                    ? ''
+                    : !isSignedIn
+                      ? ' (sign in for Gemini)'
+                      : !effectiveUseQwen
+                        ? ' · using Gemini'
+                        : ''}
                 </span>
               </label>
               <label className="flex items-center gap-2 text-xs text-gray-700 dark:text-gray-300">
@@ -1402,9 +1408,22 @@ const ChatSidebar: React.FC<{
                   </div>
                 )}
               </div>
-              {!session?.access_token && (
+              {!authLoading && !session?.access_token && (
                 <p className="text-xs text-amber-700 dark:text-amber-300">
-                  <a href="/login" className="underline">Sign in</a> to generate saved drafts. Chat remains available.
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const currentPath =
+                        typeof window !== 'undefined'
+                          ? `${window.location.pathname}${window.location.search}`
+                          : '/mydesigns';
+                      router.push(`/login?redirect=${encodeURIComponent(currentPath)}`);
+                    }}
+                    className="underline font-medium"
+                  >
+                    Sign in
+                  </button>{' '}
+                  to generate saved drafts. Chat remains available.
                 </p>
               )}
               {generationNotice && <p role="status" className="text-xs text-amber-700 dark:text-amber-300">{generationNotice}</p>}

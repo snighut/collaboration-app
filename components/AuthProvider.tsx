@@ -38,25 +38,41 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       }
     )
 
-    // Initial session fetch — always settle even if refresh token or mobile Web Lock fails
-    supabase.auth
-      .getSession()
-      .then(({ data: { session: nextSession }, error }) => {
-        if (error) {
-          console.warn('Supabase getSession returned an error; continuing unauthenticated:', error.message)
-          settle(null)
-          return
-        }
-        settle(nextSession)
-      })
-      .catch((error) => {
-        console.warn('Supabase getSession rejected; continuing unauthenticated:', error)
-        settle(null)
-      })
+    const syncSession = (isInitial: boolean) => {
+      supabase.auth
+        .getSession()
+        .then(({ data: { session: nextSession }, error }) => {
+          if (error) {
+            console.warn('Supabase getSession returned an error:', error.message)
+            if (isInitial) settle(null)
+            return
+          }
+          settle(nextSession)
+        })
+        .catch((error) => {
+          console.warn('Supabase getSession rejected:', error)
+          if (isInitial) settle(null)
+        })
+    }
+
+    // Initial session fetch — always settle even if refresh token fails
+    syncSession(true)
+
+    // Re-sync when mobile browsers restore a tab from bfcache or foreground it
+    const handlePageShow = (event: PageTransitionEvent) => {
+      if (event.persisted) syncSession(false)
+    }
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') syncSession(false)
+    }
+    window.addEventListener('pageshow', handlePageShow)
+    document.addEventListener('visibilitychange', handleVisibilityChange)
 
     return () => {
       active = false
       window.clearTimeout(fallbackTimer)
+      window.removeEventListener('pageshow', handlePageShow)
+      document.removeEventListener('visibilitychange', handleVisibilityChange)
       authListener.subscription.unsubscribe()
     }
   }, [])
