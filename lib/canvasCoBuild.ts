@@ -306,3 +306,50 @@ export function computeSmartNodePlacement(
 
   return { x: anchorX + 180, y: Math.max(60, anchorY) };
 }
+
+const CONCRETE_GEN_SIGNALS: readonly RegExp[] = [
+  /\b(\d+\s*(k|m|b|million|billion)?\s*(rps|qps|tps|dau|mau|req\/s|requests|users|tb|pb|gb)|high\s+throughput|read[- ]heavy|write[- ]heavy|hyperscale|startup\s+scale)\b/i,
+  /\b(p99|p95|<\s*\d+\s*ms|\d+\s*ms\b|sub[- ]?(second|millisecond)|low\s+latency|99\.9\d*%|sla\b|slo\b|real[- ]time)\b/i,
+  /\b(acid|serializable|strong\s+consistency|eventual\s+consistency|multi[- ]region|active[- ]active|zero[- ]trust|pci|hipaa|gdpr|soc2|idempoten|double[- ]entry)\b/i,
+  /\b(aws|gcp|azure|kubernetes|k8s|homelab|proxmox|envoy|kafka|redis|postgres|postgresql|dynamodb|cassandra|s3|r2|cloudflare|grpc|\$\d+|low\s+cost|budget)\b/i,
+];
+
+/**
+ * Returns true when a Generate Design prompt is broad/underspecified (e.g. "Design Uber")
+ * and the user hasn't discussed requirements in Chat or selected constraint chips yet.
+ */
+export function isUnderspecifiedDesignPrompt(
+  prompt: string,
+  opts: {
+    hasHistory: boolean;
+    hasConstraints: boolean;
+    isRefining: boolean;
+  },
+): boolean {
+  const trimmed = (prompt || '').trim();
+  if (!trimmed) return false;
+  if (opts.hasHistory || opts.hasConstraints || opts.isRefining) return false;
+
+  let signals = 0;
+  for (const re of CONCRETE_GEN_SIGNALS) {
+    if (re.test(trimmed)) signals += 1;
+  }
+  if (signals >= 2) return false;
+  if (trimmed.length >= 180 && signals >= 1) return false;
+  return true;
+}
+
+/**
+ * Detects an assistant requirements-discovery reply (numbered clarifying questions,
+ * no canvas-patch yet) so the UI can show a 1-click "Use defaults & start Step 1" shortcut.
+ */
+export function isDiscoveryClarificationReply(
+  content: string,
+  hasPatch: boolean,
+): boolean {
+  if (hasPatch || !content) return false;
+  const hasQuestions = (content.match(/\?/g) || []).length >= 2;
+  const mentionsDefaults = /\buse\s+(sensible\s+)?defaults\b/i.test(content);
+  const hasNumberedList = /(?:^|\n)\s*1\.\s+[\s\S]*?(?:\n)\s*2\.\s+/.test(content);
+  return (hasQuestions && hasNumberedList) || (mentionsDefaults && hasQuestions);
+}

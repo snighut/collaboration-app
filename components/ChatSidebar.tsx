@@ -12,9 +12,12 @@ import { prepareChatHistory } from '../lib/chatHistory';
 import { recordCanvasDebugEvent } from '../lib/canvasDebugTrace';
 import {
   extractCanvasPatchFromReply,
+  isDiscoveryClarificationReply,
+  isUnderspecifiedDesignPrompt,
   type CanvasPatchProposal,
   type LiveCanvasContext,
 } from '../lib/canvasCoBuild';
+import { ChatMarkdown } from './ChatMarkdown';
 import {
   DEFAULT_GENERATION_OPTIONS, DesignGenerationError, clearSavedDraft, createDesignGenerationCancellation, generateDesignStream, generationMeetsQuality,
   isDesignId, persistSavedDraft, prepareDesignHistory, recoverSavedDraft,
@@ -69,6 +72,7 @@ const ChatSidebar: React.FC<{ sourceDesignId?: string; sourceDesignName?: string
   const [mobileViewport, setMobileViewport] = useState<{ top: number; height: number; keyboardOpen: boolean } | null>(null);
   const [selectedNodeName, setSelectedNodeName] = useState<string | null>(null);
   const [showConstraints, setShowConstraints] = useState(false);
+  const [showGeneratePreFlight, setShowGeneratePreFlight] = useState(false);
   const [scaleConstraint, setScaleConstraint] = useState<string | null>(null);
   const [cloudConstraint, setCloudConstraint] = useState<string | null>(null);
   const [priorityConstraints, setPriorityConstraints] = useState<string[]>([]);
@@ -116,6 +120,7 @@ const ChatSidebar: React.FC<{ sourceDesignId?: string; sourceDesignName?: string
     setGenerationProgress(null);
     setGenerationNotice('');
     setGenerationStopState('idle');
+    setShowGeneratePreFlight(false);
     dismissSavedDraft();
     if (fileInputRef.current) fileInputRef.current.value = '';
   }, [dismissSavedDraft]);
@@ -272,24 +277,35 @@ const ChatSidebar: React.FC<{ sourceDesignId?: string; sourceDesignName?: string
     selectAttachment(Array.from(event.dataTransfer.files));
   };
 
-  // Streaming chat handler
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if ((!inputValue.trim() && !attachment) || isBusy) return;
-    if (inputValue.trim().length > MAX_ATTACHMENT_PROMPT_LENGTH) {
+  // Streaming chat helper (used by form submit, discovery quick-reply, and pre-flight clarify)
+  const sendChatPrompt = async (explicitPrompt?: string) => {
+    const rawText = typeof explicitPrompt === 'string' ? explicitPrompt : inputValue;
+    const isUsingAttachment = typeof explicitPrompt !== 'string' && Boolean(attachment);
+    if ((!rawText.trim() && !isUsingAttachment) || isBusy) return;
+    if (rawText.trim().length > MAX_ATTACHMENT_PROMPT_LENGTH) {
       setAttachmentError('Chat questions must be at most 2,000 characters.');
       return;
     }
-    const prompt = inputValue.trim() || (
+    setShowGeneratePreFlight(false);
+    setShowConstraints(false);
+    const basePrompt = rawText.trim() || (
       attachment?.type === 'application/pdf' ? 'Summarize this document.' : 'Describe this image.'
     );
+    const activeConstraints: string[] = [];
+    if (scaleConstraint) activeConstraints.push(`Scale: ${scaleConstraint}`);
+    if (cloudConstraint) activeConstraints.push(`Cloud/Runtime: ${cloudConstraint}`);
+    if (priorityConstraints.length) activeConstraints.push(`Priorities: ${priorityConstraints.join(', ')}`);
+    const prompt =
+      !isUsingAttachment && activeConstraints.length && !basePrompt.includes('[Constraints:')
+        ? `${basePrompt}\n[Constraints: ${activeConstraints.join(' | ')}]`.slice(0, MAX_ATTACHMENT_PROMPT_LENGTH)
+        : basePrompt;
     let context: ReturnType<typeof prepareChatHistory>;
     try {
       context = prepareChatHistory(
         prompt,
         messages.filter(message => message.includeInContext)
           .map(({ role, content }) => ({ role, content })),
-        Boolean(attachment),
+        isUsingAttachment,
       );
     } catch (error) {
       setAttachmentError(error instanceof Error ? error.message : 'The conversation could not be prepared.');
@@ -302,14 +318,14 @@ const ChatSidebar: React.FC<{ sourceDesignId?: string; sourceDesignName?: string
       id: Date.now().toString(),
       role: 'user',
       content: prompt,
-      attachmentName: attachment?.name,
+      attachmentName: isUsingAttachment ? attachment?.name : undefined,
       timestamp: new Date(),
     };
 
     setMessages(prev => [...prev, userMessage]);
     setInputValue('');
     setIsLoading(true);
-    setChatPhase(attachment ? 'uploading' : 'connecting');
+    setChatPhase(isUsingAttachment ? 'uploading' : 'connecting');
     setStreamingCompletion('');
     setAttachmentError('');
     setContextNotice(context.droppedMessages
@@ -335,14 +351,14 @@ const ChatSidebar: React.FC<{ sourceDesignId?: string; sourceDesignName?: string
     const chatStartedAt = Date.now();
     recordCanvasDebugEvent({
       source: 'chat',
-      phase: attachment ? 'attachment-start' : 'start',
+      phase: isUsingAttachment ? 'attachment-start' : 'start',
       status: 'info',
       route: chatProvider,
       ...(sourceDesignId ? { designId: sourceDesignId } : {}),
     });
 
     try {
-      if (attachment) {
+      if (isUsingAttachment && attachment) {
         const response = await answerChatAttachment(prompt, attachment, session?.access_token, context.history, {
           onStatus: phase => {
             if (isCurrentConversation()) setChatPhase(phase);
@@ -416,25 +432,53 @@ const ChatSidebar: React.FC<{ sourceDesignId?: string; sourceDesignName?: string
       const errorMessage: Message = {
         id: (Date.now() + 1).toString(),
         role: 'assistant',
-        content: error instanceof Error && (attachment || error instanceof ChatStreamError || error.message === 'Anonymous chat limit reached. Please try again in a minute.')
+        content: error instanceof Error && (isUsingAttachment || error instanceof ChatStreamError || error.message === 'Anonymous chat limit reached. Please try again in a minute.')
           ? error.message
           : 'Sorry, I encountered an error while processing your request.',
         timestamp: new Date(),
       };
       setMessages(prev => [...prev, errorMessage]);
       setStreamingCompletion('');
-      if (attachment) setInputValue(prompt);
+      if (isUsingAttachment) setInputValue(prompt);
     } finally {
       if (isCurrentConversation()) { setIsLoading(false); setChatPhase(null); }
     }
   };
 
-  const handleGenerateDesign = async () => {
-    if (!inputValue.trim() || isBusy || attachment) return;
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await sendChatPrompt();
+  };
+
+  const hasChatContextForGeneration = messages.some(
+    (m) => m.role === 'user' && m.includeInContext,
+  );
+
+  const handleGenerateDesign = async (skipPreFlight = false, explicitQuery?: string) => {
+    const rawQuery = typeof explicitQuery === 'string' ? explicitQuery.trim() : inputValue.trim();
+    const derivedFromChat = !rawQuery && hasChatContextForGeneration;
+    if ((!rawQuery && !derivedFromChat) || isBusy || attachment) return;
     if (!session?.access_token) {
       setGenerationNotice('Sign in to generate and save a design draft. Your request has been kept.');
       return;
     }
+    const baseQuery = rawQuery || 'Generate the complete system design incorporating all requirements, scale, latency, and constraints discussed in our conversation.';
+    const hasConversationContext = messages.some((m) => m.role === 'assistant' && m.includeInContext);
+    if (
+      !skipPreFlight &&
+      !derivedFromChat &&
+      isUnderspecifiedDesignPrompt(baseQuery, {
+        hasHistory: hasConversationContext,
+        hasConstraints: activeConstraintCount > 0,
+        isRefining: refineAsNewDraft,
+      })
+    ) {
+      setShowGeneratePreFlight(true);
+      setGenerationNotice('');
+      return;
+    }
+    setShowGeneratePreFlight(false);
+    setShowConstraints(false);
     let activeAccessToken = session.access_token;
     const expiresAtMs = (session.expires_at ?? 0) * 1000;
     if (!expiresAtMs || expiresAtMs - Date.now() < 25 * 60 * 1000) {
@@ -447,7 +491,6 @@ const ChatSidebar: React.FC<{ sourceDesignId?: string; sourceDesignName?: string
         // Proceed with existing token if refresh fails transiently.
       }
     }
-    const baseQuery = inputValue.trim();
     const constraintParts: string[] = [];
     if (scaleConstraint) constraintParts.push(`Scale: ${scaleConstraint}`);
     if (cloudConstraint) constraintParts.push(`Cloud/Runtime: ${cloudConstraint}`);
@@ -462,8 +505,18 @@ const ChatSidebar: React.FC<{ sourceDesignId?: string; sourceDesignName?: string
       setGenerationNotice('Design requests must be at most 2,000 characters. Shorten this request or discuss requirements in Chat first.');
       return;
     }
-    const context = prepareDesignHistory(messages.filter(message => message.includeInContext)
-      .map(({ role, content }) => ({ role, content })));
+    const context = prepareDesignHistory(
+      messages
+        .filter(message => message.includeInContext)
+        .map(({ role, content }) => ({
+          role,
+          content:
+            role === 'assistant'
+              ? extractCanvasPatchFromReply(content).displayText
+              : content,
+        }))
+        .filter(({ content }) => Boolean(content.trim())),
+    );
     const version = conversationVersion.current;
     const controller = new AbortController();
     generationAbort.current = controller;
@@ -720,9 +773,19 @@ const ChatSidebar: React.FC<{ sourceDesignId?: string; sourceDesignName?: string
                   const isPatchApplied = Boolean(appliedPatchIds[message.id]);
                   const handleApplyPatch = (proposal: CanvasPatchProposal) => {
                     window.dispatchEvent(
-                      new CustomEvent('nighutlabs:apply-canvas-patch', { detail: proposal }),
+                      new CustomEvent('nighutlabs:apply-canvas-patch', {
+                        detail: { patch: proposal, patchId: message.id },
+                      }),
                     );
                     setAppliedPatchIds((prev) => ({ ...prev, [message.id]: true }));
+                  };
+                  const handleUndoPatch = () => {
+                    window.dispatchEvent(
+                      new CustomEvent('nighutlabs:undo-canvas-patch', {
+                        detail: { patchId: message.id },
+                      }),
+                    );
+                    setAppliedPatchIds((prev) => ({ ...prev, [message.id]: false }));
                   };
 
                   return (
@@ -742,13 +805,51 @@ const ChatSidebar: React.FC<{ sourceDesignId?: string; sourceDesignName?: string
                           Attachment: {message.attachmentName}
                         </p>
                       )}
-                      <p className="text-sm whitespace-pre-wrap break-words">
-                        {visibleContent}
-                        {/* If this is the last assistant message and streaming, append streamingCompletion */}
-                        {idx === messages.length - 1 && isLoading && streamingCompletion && message.role === 'assistant' && (
-                          <span>{extractCanvasPatchFromReply(streamingCompletion).displayText}</span>
+                      {message.role === 'assistant' ? (
+                        <ChatMarkdown
+                          content={
+                            idx === messages.length - 1 && isLoading && streamingCompletion
+                              ? `${visibleContent}${extractCanvasPatchFromReply(streamingCompletion).displayText}`
+                              : visibleContent
+                          }
+                        />
+                      ) : (
+                        <p className="text-sm whitespace-pre-wrap break-words">{visibleContent}</p>
+                      )}
+                      {message.role === 'assistant' &&
+                        !patch &&
+                        idx === messages.length - 1 &&
+                        !isBusy &&
+                        coBuildMode &&
+                        isDiscoveryClarificationReply(visibleContent, false) && (
+                          <div className="mt-2.5 flex flex-wrap gap-1.5">
+                            <button
+                              type="button"
+                              data-testid="cobuild-use-defaults-btn"
+                              onClick={() => void sendChatPrompt('Use sensible defaults and start Step 1')}
+                              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-teal-700 hover:bg-teal-800 text-white transition-colors"
+                            >
+                              <Layers size={12} aria-hidden="true" />
+                              <span>Start Step 1 (defaults)</span>
+                            </button>
+                            {isSignedIn && (
+                              <button
+                                type="button"
+                                data-testid="cobuild-generate-defaults-btn"
+                                onClick={() =>
+                                  void handleGenerateDesign(
+                                    true,
+                                    'Generate the complete system design using the sensible defaults discussed above.',
+                                  )
+                                }
+                                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-sky-700 hover:bg-sky-800 text-white transition-colors"
+                              >
+                                <Sparkles size={12} aria-hidden="true" />
+                                <span>Generate full design</span>
+                              </button>
+                            )}
+                          </div>
                         )}
-                      </p>
                       {message.role === 'assistant' && patch && (
                         <div
                           data-testid="cobuild-patch-card"
@@ -828,28 +929,32 @@ const ChatSidebar: React.FC<{ sourceDesignId?: string; sourceDesignName?: string
                               )}
                             </div>
                           )}
-                          <button
-                            type="button"
-                            data-testid="cobuild-apply-btn"
-                            onClick={() => handleApplyPatch(patch)}
-                            className={`w-full inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
-                              isPatchApplied
-                                ? 'bg-emerald-700/20 border border-emerald-600/60 text-emerald-700 dark:text-emerald-300'
-                                : 'bg-sky-700 hover:bg-sky-800 text-white'
-                            }`}
-                          >
-                            {isPatchApplied ? (
-                              <>
+                          {isPatchApplied ? (
+                            <div className="flex items-center gap-1.5">
+                              <div className="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-emerald-700/20 border border-emerald-600/60 text-emerald-700 dark:text-emerald-300">
                                 <Check size={13} />
                                 <span>Applied to Canvas</span>
-                              </>
-                            ) : (
-                              <>
-                                <Plus size={13} />
-                                <span>Apply to Canvas</span>
-                              </>
-                            )}
-                          </button>
+                              </div>
+                              <button
+                                type="button"
+                                data-testid="cobuild-undo-btn"
+                                onClick={handleUndoPatch}
+                                className="px-2.5 py-1.5 rounded-lg text-xs font-semibold border border-gray-300 dark:border-neutral-600 text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-neutral-700 transition-colors"
+                              >
+                                Undo
+                              </button>
+                            </div>
+                          ) : (
+                            <button
+                              type="button"
+                              data-testid="cobuild-apply-btn"
+                              onClick={() => handleApplyPatch(patch)}
+                              className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors bg-sky-700 hover:bg-sky-800 text-white"
+                            >
+                              <Plus size={13} />
+                              <span>Apply to Canvas</span>
+                            </button>
+                          )}
                         </div>
                       )}
                       {message.role === 'assistant' && message.generationResult && (
@@ -922,7 +1027,7 @@ const ChatSidebar: React.FC<{ sourceDesignId?: string; sourceDesignName?: string
                   return (
                   <div className="flex justify-start">
                     <div className="max-w-[88%] rounded-2xl px-4 py-2 bg-gray-100 dark:bg-neutral-700 text-gray-900 dark:text-gray-100">
-                      <p className="text-sm whitespace-pre-wrap break-words">{parsedStreaming.displayText}</p>
+                      <ChatMarkdown content={parsedStreaming.displayText} />
                       {parsedStreaming.hasPendingPatchFence && (
                         <div className="mt-2 inline-flex items-center gap-1.5 text-[11px] text-sky-700 dark:text-sky-300 font-medium">
                           <Loader2 size={12} className="animate-spin" />
@@ -1015,6 +1120,44 @@ const ChatSidebar: React.FC<{ sourceDesignId?: string; sourceDesignName?: string
                     {selectedNodeName ? ` · ${selectedNodeName}` : ''}
                   </span>
                 </label>
+              )}
+              {showGeneratePreFlight && (
+                <div
+                  data-testid="generate-preflight-card"
+                  className="rounded-xl border border-sky-200 dark:border-sky-800 bg-sky-50/70 dark:bg-sky-950/40 p-2.5 space-y-2 text-xs"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <p className="text-sky-900 dark:text-sky-100 leading-snug">
+                      <span className="font-semibold">Need sharper context?</span> Clarify scale &amp; trade-offs in Chat first, expand optional constraints below, or generate now with defaults.
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => setShowGeneratePreFlight(false)}
+                      aria-label="Dismiss quick context prompt"
+                      className="rounded p-0.5 text-sky-700/70 dark:text-sky-300/70 hover:text-sky-900 dark:hover:text-sky-100 shrink-0"
+                    >
+                      <X size={13} aria-hidden="true" />
+                    </button>
+                  </div>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <button
+                      type="button"
+                      data-testid="preflight-clarify-btn"
+                      onClick={() => void sendChatPrompt(inputValue.trim())}
+                      className="px-2.5 py-1.5 rounded-lg border border-teal-600/70 text-teal-800 dark:text-teal-200 hover:bg-teal-50 dark:hover:bg-teal-900/40 font-medium transition-colors"
+                    >
+                      Clarify in Chat first
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="preflight-generate-btn"
+                      onClick={() => void handleGenerateDesign(true)}
+                      className="px-2.5 py-1.5 rounded-lg bg-sky-700 hover:bg-sky-800 text-white font-medium transition-colors"
+                    >
+                      Generate now
+                    </button>
+                  </div>
+                </div>
               )}
               {/* Optional Pre-Generation Constraint Chips */}
               <div className="space-y-1.5">
@@ -1208,12 +1351,18 @@ const ChatSidebar: React.FC<{ sourceDesignId?: string; sourceDesignName?: string
                 <button
                   type="button"
                   data-testid="generate-design-btn"
-                  onClick={handleGenerateDesign}
-                  disabled={!inputValue.trim() || isBusy || Boolean(attachment)}
+                  onClick={() => void handleGenerateDesign(false)}
+                  disabled={(!inputValue.trim() && !hasChatContextForGeneration) || isBusy || Boolean(attachment)}
                   className="flex items-center justify-center gap-1.5 px-3 py-2.5 md:py-2 bg-sky-700 hover:bg-sky-800 text-white text-sm font-medium rounded-xl transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 focus-visible:ring-offset-2 dark:focus-visible:ring-offset-neutral-800 disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap"
                 >
                   <Sparkles size={16} aria-hidden="true" />
-                  <span>{refineAsNewDraft && isDesignId(sourceDesignId) ? 'Refine Draft' : 'Generate Design'}</span>
+                  <span>
+                    {refineAsNewDraft && isDesignId(sourceDesignId)
+                      ? 'Refine Draft'
+                      : !inputValue.trim() && hasChatContextForGeneration
+                        ? 'Generate from Chat'
+                        : 'Generate Design'}
+                  </span>
                 </button>
               </div>
             </form>

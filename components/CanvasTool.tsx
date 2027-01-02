@@ -1619,9 +1619,22 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, onAcce
     fitToViewport();
   };
 
-  // Apply 1-component-at-a-time co-build patch proposals dispatched from ChatSidebar
-  const applyCoBuildPatchRef = useRef<(patch: CanvasPatchProposal) => void>(() => {});
-  applyCoBuildPatchRef.current = (patch: CanvasPatchProposal) => {
+  // Apply / Undo 1-component-at-a-time co-build patch proposals dispatched from ChatSidebar
+  const coBuildUndoSnapshotsRef = useRef<
+    Map<string, { objects: CanvasObject[]; connections: Connection[] }>
+  >(new Map());
+  const applyCoBuildPatchRef = useRef<(patch: CanvasPatchProposal, patchId?: string) => void>(() => {});
+  applyCoBuildPatchRef.current = (patch: CanvasPatchProposal, patchId?: string) => {
+    if (patchId) {
+      coBuildUndoSnapshotsRef.current.set(patchId, {
+        objects: canvasState.objects.map((o) => ({ ...o })),
+        connections: canvasState.connections.map((c) => ({ ...c })),
+      });
+      if (coBuildUndoSnapshotsRef.current.size > 20) {
+        const oldestKey = coBuildUndoSnapshotsRef.current.keys().next().value;
+        if (oldestKey) coBuildUndoSnapshotsRef.current.delete(oldestKey);
+      }
+    }
     const removeNodeSet = new Set(
       (patch.removeNodes || []).map((n) => n.trim().toLowerCase()).filter(Boolean),
     );
@@ -1797,22 +1810,64 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, onAcce
     }, 60);
   };
 
+  const undoCoBuildPatchRef = useRef<(patchId: string) => void>(() => {});
+  undoCoBuildPatchRef.current = (patchId: string) => {
+    const snapshot = coBuildUndoSnapshotsRef.current.get(patchId);
+    if (!snapshot) return;
+    coBuildUndoSnapshotsRef.current.delete(patchId);
+    dispatch({
+      type: 'SET_STATE',
+      payload: {
+        objects: snapshot.objects,
+        connections: snapshot.connections,
+      },
+    });
+    setDataProvenance(snapshot.objects.length > 0 ? 'dirty' : 'new');
+    setActiveName(null);
+    recordCanvasDebugEvent({
+      source: 'canvas',
+      phase: 'cobuild-undo',
+      status: 'ok',
+      detail: `Restored ${snapshot.objects.length} nodes · ${snapshot.connections.length} edges`,
+    });
+    toast.info('Reverted canvas step');
+    setTimeout(() => {
+      fitToViewport();
+    }, 60);
+  };
+
   useEffect(() => {
-    const handler = (event: Event) => {
-      const detail = (event as CustomEvent<CanvasPatchProposal>).detail;
+    const handleApply = (event: Event) => {
+      const raw = (
+        event as CustomEvent<
+          CanvasPatchProposal | { patch: CanvasPatchProposal; patchId?: string }
+        >
+      ).detail;
+      if (!raw) return;
+      const patch = 'patch' in raw ? raw.patch : raw;
+      const patchId = 'patch' in raw ? raw.patchId : undefined;
       if (
-        !detail ||
-        (!detail.addNodes?.length &&
-          !detail.addConnections?.length &&
-          !detail.removeNodes?.length &&
-          !detail.removeConnections?.length)
+        !patch ||
+        (!patch.addNodes?.length &&
+          !patch.addConnections?.length &&
+          !patch.removeNodes?.length &&
+          !patch.removeConnections?.length)
       ) {
         return;
       }
-      applyCoBuildPatchRef.current(detail);
+      applyCoBuildPatchRef.current(patch, patchId);
     };
-    window.addEventListener('nighutlabs:apply-canvas-patch', handler as EventListener);
-    return () => window.removeEventListener('nighutlabs:apply-canvas-patch', handler as EventListener);
+    const handleUndo = (event: Event) => {
+      const patchId = (event as CustomEvent<{ patchId?: string }>).detail?.patchId;
+      if (!patchId) return;
+      undoCoBuildPatchRef.current(patchId);
+    };
+    window.addEventListener('nighutlabs:apply-canvas-patch', handleApply as EventListener);
+    window.addEventListener('nighutlabs:undo-canvas-patch', handleUndo as EventListener);
+    return () => {
+      window.removeEventListener('nighutlabs:apply-canvas-patch', handleApply as EventListener);
+      window.removeEventListener('nighutlabs:undo-canvas-patch', handleUndo as EventListener);
+    };
   }, []);
 
   if (authLoading || loading || loadedCacheKey !== localCacheKey) {
