@@ -227,14 +227,85 @@ function validatePatchObject(raw: unknown): CanvasPatchProposal | null {
   };
 }
 
+const ACRONYM_TOKENS: Record<string, string> = {
+  crdt: 'CRDT',
+  pci: 'PCI',
+  api: 'API',
+  db: 'DB',
+  sql: 'SQL',
+  acid: 'ACID',
+  cdn: 'CDN',
+  tls: 'TLS',
+  mtls: 'mTLS',
+  rbac: 'RBAC',
+  oidc: 'OIDC',
+  jwt: 'JWT',
+  sse: 'SSE',
+  llm: 'LLM',
+  rag: 'RAG',
+  ha: 'HA',
+  sla: 'SLA',
+  slo: 'SLO',
+  sqs: 'SQS',
+  alb: 'ALB',
+  dlq: 'DLQ',
+  cdc: 'CDC',
+  cqrs: 'CQRS',
+  ttl: 'TTL',
+  kv: 'KV',
+  ml: 'ML',
+  gpu: 'GPU',
+  k8s: 'K8s',
+};
+
+function humanizePatternSlug(slug: string): string {
+  return slug
+    .split(/[-_]+/)
+    .filter(Boolean)
+    .map((word) => {
+      const lower = word.toLowerCase();
+      if (ACRONYM_TOKENS[lower]) return ACRONYM_TOKENS[lower];
+      return lower.charAt(0).toUpperCase() + lower.slice(1);
+    })
+    .join(' ');
+}
+
 /**
- * Removes raw internal RAG citation markers like [K:pci-vault-double-entry-ledger]
- * from user-facing prose while keeping markdown structure and Reference footers intact.
+ * Cleans internal RAG citation markers like [K:pci-vault-double-entry-ledger] or
+ * multi-ID [K:a, K:b] (including bold/backtick wrappers) from user-facing prose
+ * without leaving dangling markdown (`****`, `()`) or broken grammar.
  */
 export function sanitizeChatDisplayText(text: string): string {
   if (!text) return '';
-  return text
-    .replace(/\s*\[K:[a-z0-9][a-z0-9_-]*\]/gi, '')
+  const kBracket =
+    '\\[\\s*K:([a-z0-9][a-z0-9_-]*(?:\\s*[,;]\\s*K:[a-z0-9][a-z0-9_-]*)*)\\s*\\]';
+
+  // 1. If a citation is the grammatical object right after "pattern(s) ", humanize its slug(s)
+  const afterPatternRe = new RegExp(
+    `\\b(patterns?)[ \\t]+(?:\\*\\*|__|\\*|_|\\\`)?${kBracket}(?:\\*\\*|__|\\*|_|\\\`)?`,
+    'gi',
+  );
+  let cleaned = text.replace(afterPatternRe, (_full, word: string, rawIds: string) => {
+    const names = rawIds
+      .split(/[,;]/)
+      .map((s) => s.replace(/^\s*K:/i, '').trim())
+      .filter(Boolean)
+      .map(humanizePatternSlug);
+    if (!names.length) return word;
+    return `${word} **${names.join(', ')}**`;
+  });
+
+  // 2. Strip any remaining standalone/trailing [K:...] or ([K:...]) citations including markdown wrappers
+  const standaloneRe = new RegExp(
+    `[ \\t]*\\(?[ \\t]*(?:\\*\\*|__|\\*|_|\\\`)?${kBracket}(?:\\*\\*|__|\\*|_|\\\`)?[ \\t]*\\)?`,
+    'gi',
+  );
+  cleaned = cleaned.replace(standaloneRe, '');
+
+  return cleaned
+    .replace(/\(\s*\)/g, '')
+    .replace(/\*{4,}/g, '')
+    .replace(/[ \t]{2,}/g, ' ')
     .replace(/[ \t]+([.,;:!?])/g, '$1')
     .replace(/\n{3,}/g, '\n\n')
     .trim();
