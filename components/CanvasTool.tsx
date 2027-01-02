@@ -39,7 +39,7 @@ const LazyCanvasDebugPanel = dynamic(
   { ssr: false },
 );
 import { Save } from 'lucide-react';
-import { saveDesign, getDesign } from '../app/actions/designs';
+import { saveDesign, getDesign } from '../lib/designsClient';
 import { uploadThumbnail } from '../app/actions/uploadThumbnail';
 import { generateThumbnailFromStage } from '../lib/thumbnailGenerator';
 
