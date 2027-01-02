@@ -17,6 +17,8 @@ import FlowEditorDrawer from './FlowEditorDrawer';
 import { recordCanvasDebugEvent } from '../lib/canvasDebugTrace';
 import {
   computeSmartNodePlacement,
+  consumePendingCanvasPatch,
+  hasPendingCanvasPatch,
   type CanvasPatchProposal,
   type LiveCanvasContext,
 } from '../lib/canvasCoBuild';
@@ -455,9 +457,11 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, onAcce
     dispatch({ type: 'RESET' });
     onTitleChange?.('');
     if (!designId || designId === 'new') {
+      const pendingHandoff =
+        typeof window !== 'undefined' && hasPendingCanvasPatch(window.sessionStorage);
       const anonNewKey = getDesignCacheKey('new', null);
-      let cached = getDesignCache<CanvasState>(localCacheKey);
-      if (!cached && session?.user.id && anonNewKey !== localCacheKey) {
+      let cached = pendingHandoff ? null : getDesignCache<CanvasState>(localCacheKey);
+      if (!pendingHandoff && !cached && session?.user.id && anonNewKey !== localCacheKey) {
         const anonCached = getDesignCache<CanvasState>(anonNewKey);
         if (anonCached) {
           cached = anonCached;
@@ -1869,6 +1873,14 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, onAcce
       window.removeEventListener('nighutlabs:undo-canvas-patch', handleUndo as EventListener);
     };
   }, []);
+
+  // Consume any co-build patch handed off from Home / My Designs once the canvas is ready
+  useEffect(() => {
+    if (!canvasReady || typeof window === 'undefined') return;
+    const pending = consumePendingCanvasPatch(window.sessionStorage);
+    if (!pending) return;
+    applyCoBuildPatchRef.current(pending.patch, pending.patchId);
+  }, [canvasReady]);
 
   if (authLoading || loading || loadedCacheKey !== localCacheKey) {
     return (

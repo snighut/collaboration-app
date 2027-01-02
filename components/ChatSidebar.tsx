@@ -11,9 +11,12 @@ import { answerChatAttachment, MAX_ATTACHMENT_PROMPT_LENGTH, validateChatAttachm
 import { prepareChatHistory } from '../lib/chatHistory';
 import { recordCanvasDebugEvent } from '../lib/canvasDebugTrace';
 import {
+  consumePendingChatHandoff,
   extractCanvasPatchFromReply,
   isDiscoveryClarificationReply,
   isUnderspecifiedDesignPrompt,
+  stashPendingCanvasPatch,
+  stashPendingChatHandoff,
   type CanvasPatchProposal,
   type LiveCanvasContext,
 } from '../lib/canvasCoBuild';
@@ -44,12 +47,17 @@ const SCALE_PRESETS = ['Startup (1k RPS)', 'Growth (50k RPS)', 'Hyperscale (1M+ 
 const CLOUD_PRESETS = ['Kubernetes', 'AWS', 'GCP', 'Azure', 'Homelab'] as const;
 const PRIORITY_PRESETS = ['Low Cost', 'Low Latency', 'Strict Compliance', 'Multi-Region HA'] as const;
 
-const ChatSidebar: React.FC<{ sourceDesignId?: string; sourceDesignName?: string }> = ({
+const ChatSidebar: React.FC<{
+  sourceDesignId?: string;
+  sourceDesignName?: string;
+  hasCanvas?: boolean;
+}> = ({
   sourceDesignId,
   sourceDesignName,
+  hasCanvas = false,
 }) => {
   const router = useRouter();
-  const { session } = useAuth();
+  const { session, loading: authLoading } = useAuth();
   const [isExpanded, setIsExpanded] = useState(false);
   const [messages, setMessages] = useState<Message[]>([]);
   const [inputValue, setInputValue] = useState('');
@@ -93,7 +101,7 @@ const ChatSidebar: React.FC<{ sourceDesignId?: string; sourceDesignName?: string
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const conversationVersion = useRef(0);
-  const contextOwner = useRef(session?.user.id ?? null);
+  const contextOwner = useRef<string | null | undefined>(undefined);
   const isBusy = isLoading || isGeneratingDesign;
 
   const dismissSavedDraft = React.useCallback(() => {
@@ -234,13 +242,38 @@ const ChatSidebar: React.FC<{ sourceDesignId?: string; sourceDesignName?: string
   }, [isExpanded]);
 
   React.useLayoutEffect(() => {
+    if (authLoading) return;
     const owner = session?.user.id ?? null;
+    if (contextOwner.current === undefined) {
+      contextOwner.current = owner;
+      return;
+    }
     if (contextOwner.current !== owner) {
       contextOwner.current = owner;
       setLastSavedDraft(null);
       resetConversation();
     }
-  }, [session?.user.id, resetConversation]);
+  }, [authLoading, session?.user.id, resetConversation]);
+
+  // Restore a co-build chat session handed off from Home / My Designs when opening /design?id=new
+  useEffect(() => {
+    if (!hasCanvas || authLoading || typeof window === 'undefined') return;
+    const owner = session?.user.id ?? null;
+    const handoff = consumePendingChatHandoff(window.sessionStorage, owner);
+    if (!handoff) return;
+    setMessages(
+      handoff.messages.map((m) => ({
+        ...m,
+        timestamp: new Date(m.timestamp),
+      })),
+    );
+    setAppliedPatchIds(handoff.appliedPatchIds);
+    setScaleConstraint(handoff.scaleConstraint);
+    setCloudConstraint(handoff.cloudConstraint);
+    setPriorityConstraints(handoff.priorityConstraints);
+    setCoBuildMode(handoff.coBuildMode);
+    setIsExpanded(true);
+  }, [hasCanvas, authLoading, session?.user.id]);
 
   const selectAttachment = (files: File[]) => {
     const error = validateChatAttachmentSelection(files);
@@ -704,7 +737,9 @@ const ChatSidebar: React.FC<{ sourceDesignId?: string; sourceDesignName?: string
                   className="h-3.5 w-3.5 rounded border-gray-300 accent-sky-600 focus-visible:ring-2 focus-visible:ring-sky-500"
                 />
                 <span>
-                  Step-by-step co-build · {liveCanvas.nodes.length} on canvas
+                  {hasCanvas
+                    ? `Step-by-step co-build · ${liveCanvas.nodes.length} on canvas`
+                    : 'Step-by-step co-build · opens canvas on apply'}
                 </span>
               </label>
               {hasLoadedDesign && (
@@ -772,6 +807,35 @@ const ChatSidebar: React.FC<{ sourceDesignId?: string; sourceDesignName?: string
                   const patch = parsedReply?.patch ?? null;
                   const isPatchApplied = Boolean(appliedPatchIds[message.id]);
                   const handleApplyPatch = (proposal: CanvasPatchProposal) => {
+                    if (!hasCanvas) {
+                      const nextApplied = { ...appliedPatchIds, [message.id]: true };
+                      stashPendingCanvasPatch(window.sessionStorage, {
+                        patch: proposal,
+                        patchId: message.id,
+                      });
+                      stashPendingChatHandoff(window.sessionStorage, {
+                        ownerId: session?.user.id ?? null,
+                        messages: messages.map((m) => ({
+                          id: m.id,
+                          role: m.role,
+                          content: m.content,
+                          timestamp: m.timestamp.toISOString(),
+                          ...(m.attachmentName ? { attachmentName: m.attachmentName } : {}),
+                          ...(typeof m.includeInContext === 'boolean'
+                            ? { includeInContext: m.includeInContext }
+                            : {}),
+                          ...(m.designId ? { designId: m.designId } : {}),
+                        })),
+                        appliedPatchIds: nextApplied,
+                        scaleConstraint,
+                        cloudConstraint,
+                        priorityConstraints,
+                        coBuildMode,
+                      });
+                      setAppliedPatchIds(nextApplied);
+                      router.push('/design?id=new');
+                      return;
+                    }
                     window.dispatchEvent(
                       new CustomEvent('nighutlabs:apply-canvas-patch', {
                         detail: { patch: proposal, patchId: message.id },
@@ -951,8 +1015,8 @@ const ChatSidebar: React.FC<{ sourceDesignId?: string; sourceDesignName?: string
                               onClick={() => handleApplyPatch(patch)}
                               className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors bg-sky-700 hover:bg-sky-800 text-white"
                             >
-                              <Plus size={13} />
-                              <span>Apply to Canvas</span>
+                              {hasCanvas ? <Plus size={13} /> : <ExternalLink size={13} />}
+                              <span>{hasCanvas ? 'Apply to Canvas' : 'Open Canvas & Apply'}</span>
                             </button>
                           )}
                         </div>
