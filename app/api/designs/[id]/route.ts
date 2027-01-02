@@ -48,7 +48,14 @@ export async function GET(
 
   const endpoint = new URL(`${base.pathname.replace(/\/$/, '')}/api/v1/designs/${id}`, base);
   try {
-    const upstream = await fetch(endpoint, { method: 'GET', headers, cache: 'no-store' });
+    let upstream = await fetch(endpoint, { method: 'GET', headers, cache: 'no-store' });
+    if (upstream.status === 401 && headers.Authorization) {
+      upstream = await fetch(endpoint, {
+        method: 'GET',
+        headers: { 'Content-Type': 'application/json' },
+        cache: 'no-store',
+      });
+    }
     if (!upstream.ok) {
       return Response.json(
         { success: false, error: `API error on getDesign: ${upstream.status} ${upstream.statusText}` },
