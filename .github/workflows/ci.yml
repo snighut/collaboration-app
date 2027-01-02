@@ -1,0 +1,78 @@
+name: Fast CI Verification
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, labeled, unlabeled, edited]
+  workflow_dispatch:
+    inputs:
+      run_tests:
+        description: Run TypeScript typecheck and unit tests
+        type: boolean
+        default: true
+      run_build:
+        description: Also run full production next build
+        type: boolean
+        default: false
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  fast-checks:
+    name: Typecheck & Unit Tests
+    runs-on: ubuntu-latest
+    if: >-
+      (github.event_name == 'workflow_dispatch' && inputs.run_tests) ||
+      (
+        github.event_name == 'pull_request' &&
+        !contains(github.event.pull_request.labels.*.name, 'skip-tests') &&
+        !contains(github.event.pull_request.title, '[skip-tests]') &&
+        !contains(github.event.pull_request.body, '[skip-tests]')
+      )
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run fast verification (tsc + unit tests)
+        run: npm run verify:fast
+
+  optional-build:
+    name: Optional Production Build
+    runs-on: ubuntu-latest
+    if: >-
+      (github.event_name == 'workflow_dispatch' && inputs.run_build) ||
+      (
+        github.event_name == 'pull_request' &&
+        contains(github.event.pull_request.labels.*.name, 'run-build')
+      )
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Next.js production build
+        env:
+          NEXT_PUBLIC_SUPABASE_URL: https://lnppkfdbbcxfxhbbztqv.supabase.co
+          NEXT_PUBLIC_SUPABASE_ANON_KEY: ${{ secrets.NEXT_PUBLIC_SUPABASE_ANON_KEY }}
+        run: npm run build
