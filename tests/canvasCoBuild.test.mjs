@@ -345,6 +345,18 @@ test('extractCanvasPatchFromReply parses unfenced bare canvas-patch JSON and str
   assert.ok(!parsed.displayText.includes('"addNodes"'), 'Raw JSON should be stripped');
   assert.ok(!parsed.displayText.includes('[K:pci-vault'), 'Raw [K:...] citation token should be stripped');
 
+  // Multi-ID citations and bold-wrapped pattern references clean up grammatically without empty ****
+  const polished = coBuild.sanitizeChatDisplayText(
+    'Following pattern **[K:realtime-collaborative-crdt-multiplayer]**, event processing stays reliable [K:realtime-collaborative-crdt-multiplayer, K:durable-publication].',
+  );
+  assert.ok(!polished.includes('[K:'), 'Multi-ID [K:...] must be stripped');
+  assert.ok(!polished.includes('****'), 'Must not leave empty bold markers');
+  assert.ok(
+    polished.includes('pattern **Realtime Collaborative CRDT Multiplayer**'),
+    `Expected humanized pattern name, got: ${polished}`,
+  );
+  assert.ok(polished.endsWith('event processing stays reliable.'), `Got: ${polished}`);
+
   // Streaming incomplete bare canvas-patch hides raw partial JSON
   const streamingBare = 'Adding load balancer.\n\ncanvas-patch\n{\n  "summary": "Add ALB"';
   const partial = coBuild.extractCanvasPatchFromReply(streamingBare);
