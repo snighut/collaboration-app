@@ -328,6 +328,124 @@ export function computeSmartNodePlacement(
   return { x: anchorX + 180, y: Math.max(60, anchorY) };
 }
 
+export type PostPatchViewportAdjustment =
+  | { action: 'none' }
+  | { action: 'fit' }
+  | { action: 'pan'; x: number; y: number };
+
+/**
+ * Decides the least-disruptive camera adjustment after applying a Co-Build patch:
+ * - Never shifts/zooms if added nodes already fit inside the visible canvas rect
+ *   (or if no new nodes were added).
+ * - Fits to viewport only when populating a brand-new empty canvas or when a
+ *   multi-node completion batch (>= 3 nodes) overflows the current viewport.
+ * - For incremental 1-2 node additions that land outside the visible rect (e.g.
+ *   behind an open Chat sidebar), minimally pans without changing zoom scale.
+ */
+export function computePostPatchViewportAdjustment(params: {
+  previousObjectCount: number;
+  addedNodes: Array<{ x: number; y: number; width: number; height: number }>;
+  stage: { x: number; y: number; scale: number };
+  viewport: {
+    width: number;
+    height: number;
+    leftInset: number;
+    rightInset: number;
+    topInset?: number;
+    bottomInset?: number;
+  };
+}): PostPatchViewportAdjustment {
+  const { previousObjectCount, addedNodes, stage, viewport } = params;
+  if (!Array.isArray(addedNodes) || addedNodes.length === 0) {
+    return { action: 'none' };
+  }
+  if (viewport.width <= 100 || viewport.height <= 100) {
+    return { action: 'none' };
+  }
+
+  if (previousObjectCount === 0) {
+    return { action: 'fit' };
+  }
+
+  const safeScale = Number.isFinite(stage.scale) && stage.scale > 0 ? stage.scale : 1;
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (const node of addedNodes) {
+    if (!Number.isFinite(node.x) || !Number.isFinite(node.y)) continue;
+    const w = Number.isFinite(node.width) ? node.width : 120;
+    const h = Number.isFinite(node.height) ? node.height : 80;
+    minX = Math.min(minX, node.x);
+    minY = Math.min(minY, node.y);
+    maxX = Math.max(maxX, node.x + w);
+    maxY = Math.max(maxY, node.y + h);
+  }
+  if (!Number.isFinite(minX) || !Number.isFinite(minY)) {
+    return { action: 'none' };
+  }
+
+  const screenMinX = stage.x + minX * safeScale;
+  const screenMaxX = stage.x + maxX * safeScale;
+  const screenMinY = stage.y + minY * safeScale;
+  const screenMaxY = stage.y + maxY * safeScale;
+
+  const padX = 24;
+  const padY = 16;
+  const visLeft = Math.max(0, viewport.leftInset) + padX;
+  const visRight = Math.max(visLeft + 80, viewport.width - Math.max(0, viewport.rightInset) - padX);
+  const visTop = Math.max(0, viewport.topInset ?? 72) + padY;
+  const visBottom = Math.max(
+    visTop + 80,
+    viewport.height - Math.max(0, viewport.bottomInset ?? 72) - padY,
+  );
+
+  const fitsHorizontally = screenMinX >= visLeft && screenMaxX <= visRight;
+  const fitsVertically = screenMinY >= visTop && screenMaxY <= visBottom;
+
+  if (fitsHorizontally && fitsVertically) {
+    return { action: 'none' };
+  }
+
+  if (addedNodes.length >= 3) {
+    return { action: 'fit' };
+  }
+
+  const availW = visRight - visLeft;
+  const availH = visBottom - visTop;
+  const addedScreenW = screenMaxX - screenMinX;
+  const addedScreenH = screenMaxY - screenMinY;
+
+  let dx = 0;
+  if (!fitsHorizontally) {
+    if (addedScreenW > availW) {
+      dx = (visLeft + visRight) / 2 - (screenMinX + screenMaxX) / 2;
+    } else if (screenMaxX > visRight) {
+      dx = visRight - screenMaxX;
+    } else if (screenMinX < visLeft) {
+      dx = visLeft - screenMinX;
+    }
+  }
+
+  let dy = 0;
+  if (!fitsVertically) {
+    if (addedScreenH > availH) {
+      dy = (visTop + visBottom) / 2 - (screenMinY + screenMaxY) / 2;
+    } else if (screenMaxY > visBottom) {
+      dy = visBottom - screenMaxY;
+    } else if (screenMinY < visTop) {
+      dy = visTop - screenMinY;
+    }
+  }
+
+  const nextX = Math.round(stage.x + dx);
+  const nextY = Math.round(stage.y + dy);
+  if (nextX === Math.round(stage.x) && nextY === Math.round(stage.y)) {
+    return { action: 'none' };
+  }
+  return { action: 'pan', x: nextX, y: nextY };
+}
+
 const CONCRETE_GEN_SIGNALS: readonly RegExp[] = [
   /\b(\d+\s*(k|m|b|million|billion)?\s*(rps|qps|tps|dau|mau|req\/s|requests|users|tb|pb|gb)|high\s+throughput|read[- ]heavy|write[- ]heavy|hyperscale|startup\s+scale)\b/i,
   /\b(p99|p95|<\s*\d+\s*ms|\d+\s*ms\b|sub[- ]?(second|millisecond)|low\s+latency|99\.9\d*%|sla\b|slo\b|real[- ]time)\b/i,

@@ -248,6 +248,77 @@ test('pending chat handoff restores for matching owner and rejects mismatched ow
   assert.equal(coBuild.consumePendingChatHandoff(storage, null, 12_000), null);
 });
 
+test('computePostPatchViewportAdjustment keeps camera fixed when added nodes are already visible', () => {
+  const viewport = {
+    width: 1313,
+    height: 766,
+    leftInset: 256,
+    rightInset: 400,
+    topInset: 72,
+    bottomInset: 72,
+  };
+
+  // Incremental node inside visible area -> no pan, no zoom
+  assert.deepEqual(
+    coBuild.computePostPatchViewportAdjustment({
+      previousObjectCount: 3,
+      addedNodes: [{ x: 350, y: 200, width: 120, height: 80 }],
+      stage: { x: 100, y: 20, scale: 1 },
+      viewport,
+    }),
+    { action: 'none' },
+  );
+
+  // Edge/metadata-only patch -> no pan, no zoom
+  assert.deepEqual(
+    coBuild.computePostPatchViewportAdjustment({
+      previousObjectCount: 3,
+      addedNodes: [],
+      stage: { x: 100, y: 20, scale: 1 },
+      viewport,
+    }),
+    { action: 'none' },
+  );
+
+  // Single node landing behind open Chat sidebar -> minimal horizontal pan only (keeps Y & scale)
+  const panResult = coBuild.computePostPatchViewportAdjustment({
+    previousObjectCount: 3,
+    addedNodes: [{ x: 820, y: 220, width: 120, height: 80 }],
+    stage: { x: 100, y: 20, scale: 1 },
+    viewport,
+  });
+  assert.equal(panResult.action, 'pan');
+  assert.equal(panResult.y, 20);
+  assert.ok(panResult.x < 100, 'Expected leftward pan to clear Chat sidebar');
+  assert.equal(panResult.x + 820 + 120, 1313 - 400 - 24);
+
+  // Brand-new empty canvas -> fit once
+  assert.deepEqual(
+    coBuild.computePostPatchViewportAdjustment({
+      previousObjectCount: 0,
+      addedNodes: [{ x: 140, y: 220, width: 120, height: 80 }],
+      stage: { x: 0, y: 0, scale: 1 },
+      viewport,
+    }),
+    { action: 'fit' },
+  );
+
+  // Large multi-node completion overflowing viewport -> fit once
+  assert.deepEqual(
+    coBuild.computePostPatchViewportAdjustment({
+      previousObjectCount: 2,
+      addedNodes: [
+        { x: 500, y: 200, width: 120, height: 80 },
+        { x: 780, y: 200, width: 120, height: 80 },
+        { x: 1060, y: 200, width: 120, height: 80 },
+      ],
+      stage: { x: 100, y: 20, scale: 1 },
+      viewport,
+    }),
+    { action: 'fit' },
+  );
+});
+
 test('extractCanvasPatchFromReply supports multi-node finish patches up to 10 nodes and 20 edges without truncation', () => {
   const nodes = Array.from({ length: 8 }, (_, i) => ({
     name: `Service${i + 1}`,

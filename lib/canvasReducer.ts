@@ -46,19 +46,218 @@ export function getObjectsInGroup(
 }
 
 export type CanvasAction =
-  | { type: 'SET_STATE'; payload: Partial<CanvasState> }
+  | { type: 'SET_STATE'; payload: Partial<CanvasState>; recordHistory?: boolean; clearHistory?: boolean; coalesceKey?: string }
   | { type: 'UPDATE_STAGE'; payload: { x: number; y: number } }
-  | { type: 'ADD_OBJECT'; payload: CanvasObject }
-  | { type: 'UPDATE_OBJECT'; name: string; updates: Partial<CanvasObject> }
-  | { type: 'REMOVE_OBJECT'; name: string }
-  | { type: 'ADD_CONNECTION'; payload: Connection }
-  | { type: 'UPDATE_CONNECTION'; index?: number; name?: string; updates: Partial<Connection> }
-  | { type: 'REMOVE_CONNECTION'; id: string }
-  | { type: 'ADD_DESIGN_GROUP'; payload: DesignGroup }
-  | { type: 'UPDATE_DESIGN_GROUP'; id: string; updates: Partial<DesignGroup> }
-  | { type: 'REMOVE_DESIGN_GROUP'; id: string }
-  | { type: 'DRAG_DESIGN_GROUP'; id: string; deltaX: number; deltaY: number; objectNames: string[] }
-  | { type: 'RESET'; };
+  | { type: 'ADD_OBJECT'; payload: CanvasObject; recordHistory?: boolean; coalesceKey?: string }
+  | { type: 'UPDATE_OBJECT'; name: string; updates: Partial<CanvasObject>; recordHistory?: boolean; coalesceKey?: string }
+  | { type: 'REMOVE_OBJECT'; name: string; recordHistory?: boolean }
+  | { type: 'ADD_CONNECTION'; payload: Connection; recordHistory?: boolean }
+  | { type: 'UPDATE_CONNECTION'; index?: number; name?: string; updates: Partial<Connection>; recordHistory?: boolean; coalesceKey?: string }
+  | { type: 'REMOVE_CONNECTION'; id: string; recordHistory?: boolean }
+  | { type: 'ADD_DESIGN_GROUP'; payload: DesignGroup; recordHistory?: boolean }
+  | { type: 'UPDATE_DESIGN_GROUP'; id: string; updates: Partial<DesignGroup>; recordHistory?: boolean; coalesceKey?: string }
+  | { type: 'REMOVE_DESIGN_GROUP'; id: string; recordHistory?: boolean }
+  | { type: 'DRAG_DESIGN_GROUP'; id: string; deltaX: number; deltaY: number; objectNames: string[]; recordHistory?: boolean }
+  | { type: 'RESET' }
+  | { type: 'UNDO' }
+  | { type: 'REDO' }
+  | { type: 'CLEAR_HISTORY' };
+
+export interface CanvasSnapshot {
+  objects: CanvasObject[];
+  connections: Connection[];
+  designGroups: DesignGroup[];
+  context?: Record<string, unknown>;
+}
+
+export interface CanvasHistoryState {
+  present: CanvasState;
+  past: CanvasSnapshot[];
+  future: CanvasSnapshot[];
+  lastCoalesceKey?: string | null;
+  lastCoalesceAt?: number;
+}
+
+export const MAX_CANVAS_HISTORY = 50;
+const COALESCE_WINDOW_MS = 1500;
+
+function deepClone<T>(value: T): T {
+  if (value === undefined || value === null) return value;
+  if (typeof structuredClone === 'function') {
+    try {
+      return structuredClone(value);
+    } catch {
+      // Fallback below
+    }
+  }
+  return JSON.parse(JSON.stringify(value)) as T;
+}
+
+export function extractCanvasSnapshot(state: CanvasState): CanvasSnapshot {
+  return {
+    objects: deepClone(state.objects || []),
+    connections: deepClone(state.connections || []),
+    designGroups: deepClone(state.designGroups || []),
+    context: state.context ? deepClone(state.context) : undefined,
+  };
+}
+
+export function createInitialCanvasHistoryState(present: CanvasState): CanvasHistoryState {
+  return {
+    present,
+    past: [],
+    future: [],
+    lastCoalesceKey: null,
+    lastCoalesceAt: 0,
+  };
+}
+
+const STRUCTURAL_MUTATION_TYPES = new Set<CanvasAction['type']>([
+  'ADD_OBJECT',
+  'UPDATE_OBJECT',
+  'REMOVE_OBJECT',
+  'ADD_CONNECTION',
+  'UPDATE_CONNECTION',
+  'REMOVE_CONNECTION',
+  'ADD_DESIGN_GROUP',
+  'UPDATE_DESIGN_GROUP',
+  'REMOVE_DESIGN_GROUP',
+  'DRAG_DESIGN_GROUP',
+]);
+
+export function canvasHistoryReducer(
+  history: CanvasHistoryState,
+  action: CanvasAction,
+): CanvasHistoryState {
+  return canvasHistoryReducerAt(history, action, Date.now());
+}
+
+export function canvasHistoryReducerAt(
+  history: CanvasHistoryState,
+  action: CanvasAction,
+  now: number,
+): CanvasHistoryState {
+  if (action.type === 'CLEAR_HISTORY') {
+    return {
+      ...history,
+      past: [],
+      future: [],
+      lastCoalesceKey: null,
+      lastCoalesceAt: 0,
+    };
+  }
+
+  if (action.type === 'UNDO') {
+    if (history.past.length === 0) return history;
+    const previous = history.past[history.past.length - 1];
+    const nextPast = history.past.slice(0, -1);
+    const currentSnapshot = extractCanvasSnapshot(history.present);
+    const nextFuture = [currentSnapshot, ...history.future].slice(0, MAX_CANVAS_HISTORY);
+    return {
+      present: {
+        ...history.present,
+        objects: deepClone(previous.objects),
+        connections: deepClone(previous.connections),
+        designGroups: deepClone(previous.designGroups),
+        context: previous.context ? deepClone(previous.context) : undefined,
+      },
+      past: nextPast,
+      future: nextFuture,
+      lastCoalesceKey: null,
+      lastCoalesceAt: 0,
+    };
+  }
+
+  if (action.type === 'REDO') {
+    if (history.future.length === 0) return history;
+    const [nextSnapshot, ...restFuture] = history.future;
+    const currentSnapshot = extractCanvasSnapshot(history.present);
+    const nextPast = [...history.past, currentSnapshot].slice(-MAX_CANVAS_HISTORY);
+    return {
+      present: {
+        ...history.present,
+        objects: deepClone(nextSnapshot.objects),
+        connections: deepClone(nextSnapshot.connections),
+        designGroups: deepClone(nextSnapshot.designGroups),
+        context: nextSnapshot.context ? deepClone(nextSnapshot.context) : undefined,
+      },
+      past: nextPast,
+      future: restFuture,
+      lastCoalesceKey: null,
+      lastCoalesceAt: 0,
+    };
+  }
+
+  const nextPresent = canvasReducer(history.present, action);
+
+  if (action.type === 'RESET') {
+    return {
+      present: nextPresent,
+      past: [],
+      future: [],
+      lastCoalesceKey: null,
+      lastCoalesceAt: 0,
+    };
+  }
+
+  if (action.type === 'UPDATE_STAGE') {
+    return {
+      ...history,
+      present: nextPresent,
+    };
+  }
+
+  if (action.type === 'SET_STATE') {
+    if (action.clearHistory) {
+      return {
+        present: nextPresent,
+        past: [],
+        future: [],
+        lastCoalesceKey: null,
+        lastCoalesceAt: 0,
+      };
+    }
+    if (action.recordHistory !== true) {
+      return {
+        ...history,
+        present: nextPresent,
+      };
+    }
+  } else if (!STRUCTURAL_MUTATION_TYPES.has(action.type) || action.recordHistory === false) {
+    return {
+      ...history,
+      present: nextPresent,
+    };
+  }
+
+  const coalesceKey = 'coalesceKey' in action ? action.coalesceKey ?? null : null;
+  const shouldCoalesce =
+    Boolean(coalesceKey) &&
+    coalesceKey === history.lastCoalesceKey &&
+    typeof history.lastCoalesceAt === 'number' &&
+    now - history.lastCoalesceAt <= COALESCE_WINDOW_MS &&
+    history.past.length > 0;
+
+  if (shouldCoalesce) {
+    return {
+      ...history,
+      present: nextPresent,
+      future: [],
+      lastCoalesceAt: now,
+    };
+  }
+
+  const prevSnapshot = extractCanvasSnapshot(history.present);
+  const nextPast = [...history.past, prevSnapshot].slice(-MAX_CANVAS_HISTORY);
+
+  return {
+    present: nextPresent,
+    past: nextPast,
+    future: [],
+    lastCoalesceKey: coalesceKey,
+    lastCoalesceAt: coalesceKey ? now : 0,
+  };
+}
 
 export function canvasReducer(state: CanvasState, action: CanvasAction): CanvasState {
   switch (action.type) {
