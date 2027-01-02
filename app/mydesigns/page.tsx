@@ -3,7 +3,7 @@
 import { useState, useEffect, useTransition, useCallback, useRef } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
-import { getDesigns, deleteDesign, setDesignVisibility } from '../actions/designs';
+import { getDesigns, deleteDesign, setDesignVisibility } from '../../lib/designsClient';
 import { ThemeToggleButton } from '@/components/ThemeToggleButton';
 import { useTheme } from '../../components/ThemeProvider';
 import MenuIcon from '../../components/MenuIcon';

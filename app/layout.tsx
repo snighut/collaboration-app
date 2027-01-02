@@ -3,6 +3,7 @@ import './globals.css'
 import { AuthProvider } from '../components/AuthProvider'
 import { ThemeProvider } from '@/components/ThemeProvider';
 import { Toaster } from 'sonner';
+import { StaleDeployRecovery } from '@/components/StaleDeployRecovery';
 
 export const metadata: Metadata = {
   title: 'Nighutlabs | Prompts to System Design',
@@ -76,6 +77,7 @@ export default function RootLayout({
         />
       </head>
       <body>
+        <StaleDeployRecovery />
         <ThemeProvider>
           <AuthProvider>{children}</AuthProvider>
           <Toaster />

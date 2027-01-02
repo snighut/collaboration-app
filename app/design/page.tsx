@@ -12,7 +12,7 @@ import MenuIcon from '../../components/MenuIcon';
 import AppMobileMenu from '../../components/AppMobileMenu';
 import { toast } from 'sonner';
 import { useTheme } from '../../components/ThemeProvider';
-import { getDesign, updateDesignTitle } from '../actions/designs';
+import { updateDesignTitle } from '../../lib/designsClient';
 import { clearDesignCache, getDesignCacheKey } from '../../lib/localCache';
 import { Design } from '@/types';
 import InlineEditText from '@/components/InlineEditText';
