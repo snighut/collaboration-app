@@ -8,6 +8,14 @@ export const CHAT_PHASE_LABELS = {
   responding: 'Responding...',
 } as const;
 export type ChatPhase = keyof typeof CHAT_PHASE_LABELS;
+export interface ChatStreamMeta {
+  intent?: string;
+  mode?: 'patch' | 'finish' | 'discovery' | 'pivot' | 'plain';
+  canvasScope?: 'no_canvas' | 'selected_focus' | 'canvas_relevant' | 'unrelated_new_domain';
+  pivotTopic?: string;
+  currentCanvasName?: string;
+  currentNodeCount?: number;
+}
 const CHAT_ERRORS = {
   retrieval_unavailable: 'Reference retrieval is unavailable. Please try again.',
   inference_failed: 'The model could not finish the answer. Please try again.',
@@ -19,7 +27,11 @@ export class ChatStreamError extends Error {
 
 export async function* readChatStream(
   stream: ReadableStream<Uint8Array>,
-  options: { onStatus?: (phase: ChatPhase) => void; requireDone?: boolean } = {},
+  options: {
+    onStatus?: (phase: ChatPhase) => void;
+    onMeta?: (meta: ChatStreamMeta) => void;
+    requireDone?: boolean;
+  } = {},
 ): AsyncGenerator<string> {
   const reader = stream.getReader();
   const decoder = new TextDecoder();
@@ -50,6 +62,14 @@ export async function* readChatStream(
           try { value = JSON.parse(content); } catch { continue; }
           if (value && typeof value === 'object' && 'phase' in value && typeof value.phase === 'string' &&
               Object.hasOwn(CHAT_PHASE_LABELS, value.phase)) options.onStatus?.(value.phase as ChatPhase);
+          continue;
+        }
+        if (event === 'meta') {
+          let value: unknown;
+          try { value = JSON.parse(content); } catch { continue; }
+          if (value && typeof value === 'object') {
+            options.onMeta?.(value as ChatStreamMeta);
+          }
           continue;
         }
         if (event === 'error') {

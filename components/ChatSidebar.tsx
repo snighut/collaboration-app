@@ -6,7 +6,7 @@ import { askMistral } from '../app/actions/chat';
 import { useRouter } from 'next/navigation';
 import { useAuth } from './AuthProvider';
 import { supabase } from '../lib/supabaseClient';
-import { readChatStream, ChatStreamError, CHAT_PHASE_LABELS, type ChatPhase } from '../lib/chatStream';
+import { readChatStream, ChatStreamError, CHAT_PHASE_LABELS, type ChatPhase, type ChatStreamMeta } from '../lib/chatStream';
 import { answerChatAttachment, MAX_ATTACHMENT_PROMPT_LENGTH, validateChatAttachmentSelection } from '../lib/chatAttachments';
 import { prepareChatHistory } from '../lib/chatHistory';
 import { recordCanvasDebugEvent } from '../lib/canvasDebugTrace';
@@ -38,6 +38,7 @@ interface Message {
   includeInContext?: boolean;
   designId?: string;
   generationResult?: DesignGenerationResult;
+  meta?: ChatStreamMeta;
 }
 
 const PHASE_LABELS: Record<DesignGenerationProgress['phase'], string> = {
@@ -77,6 +78,7 @@ const ChatSidebar: React.FC<{
   const chatProvider: 'qwen' | 'gemini' = effectiveUseQwen ? 'qwen' : 'gemini';
   const [includeDesignContext, setIncludeDesignContext] = useState(true);
   const [coBuildMode, setCoBuildMode] = useState(true);
+  const [contextScopeOverride, setContextScopeOverride] = useState<'current_canvas' | 'fresh_canvas' | null>(null);
   const [liveCanvas, setLiveCanvas] = useState<LiveCanvasContext>({ nodes: [], connections: [] });
   const [appliedPatchIds, setAppliedPatchIds] = useState<Record<string, boolean>>({});
   const [mobileViewport, setMobileViewport] = useState<{ top: number; height: number; keyboardOpen: boolean } | null>(null);
@@ -127,6 +129,7 @@ const ChatSidebar: React.FC<{
     setAttachmentError('');
     setContextNotice('');
     setStreamingCompletion('');
+    setContextScopeOverride(null);
     setIsDraggingAttachment(false);
     setIsLoading(false);
     setChatPhase(null);
@@ -340,7 +343,10 @@ const ChatSidebar: React.FC<{
   };
 
   // Streaming chat helper (used by form submit, discovery quick-reply, and pre-flight clarify)
-  const sendChatPrompt = async (explicitPrompt?: string) => {
+  const sendChatPrompt = async (
+    explicitPrompt?: string,
+    sendOptions?: { contextScopeOverride?: 'current_canvas' | 'fresh_canvas' },
+  ) => {
     const rawText = typeof explicitPrompt === 'string' ? explicitPrompt : inputValue;
     const isUsingAttachment = typeof explicitPrompt !== 'string' && Boolean(attachment);
     if ((!rawText.trim() && !isUsingAttachment) || isBusy) return;
@@ -394,7 +400,7 @@ const ChatSidebar: React.FC<{
       ? 'Older turns trimmed from model context.'
       : '');
 
-    const addReply = (content: string) => {
+    const addReply = (content: string, meta?: ChatStreamMeta) => {
       if (!isCurrentConversation()) return;
       setMessages(prev => [
         ...prev.map(message => message.id === userMessage.id
@@ -406,6 +412,7 @@ const ChatSidebar: React.FC<{
           content,
           timestamp: new Date(),
           includeInContext: true,
+          ...(meta ? { meta } : {}),
         },
       ]);
     };
@@ -447,6 +454,7 @@ const ChatSidebar: React.FC<{
             ...(selectedFlow ? { selectedFlow } : {}),
           }
         : undefined;
+      const effectiveScopeOverride = sendOptions?.contextScopeOverride ?? contextScopeOverride;
       const stream = await askMistral(
         userMessage.content,
         chatProvider,
@@ -457,10 +465,12 @@ const ChatSidebar: React.FC<{
           ...(selectedNodeName ? { selectedNodeName } : {}),
           ...(outgoingLiveCanvas ? { liveCanvas: outgoingLiveCanvas } : {}),
           ...(coBuildMode ? { coBuild: true } : {}),
+          ...(effectiveScopeOverride ? { contextScopeOverride: effectiveScopeOverride } : {}),
         },
       );
       if (!stream) throw new Error('No stream returned');
       let completion = '';
+      let streamMeta: ChatStreamMeta | undefined;
 
       try {
         for await (const content of readChatStream(stream, {
@@ -468,6 +478,16 @@ const ChatSidebar: React.FC<{
           onStatus: phase => {
             if (isCurrentConversation()) setChatPhase(phase);
             recordCanvasDebugEvent({ source: 'chat', phase, status: 'info', route: chatProvider });
+          },
+          onMeta: meta => {
+            streamMeta = meta;
+            recordCanvasDebugEvent({
+              source: 'chat',
+              phase: `meta:${meta.mode || 'plain'}`,
+              status: 'info',
+              route: meta.canvasScope || 'unknown',
+              ...(meta.pivotTopic ? { detail: meta.pivotTopic } : {}),
+            });
           },
         })) {
           if (!isCurrentConversation()) return;
@@ -495,7 +515,7 @@ const ChatSidebar: React.FC<{
         route: chatProvider,
         durationMs: Date.now() - chatStartedAt,
       });
-      addReply(completion);
+      addReply(completion, streamMeta);
       setStreamingCompletion('');
     } catch (error) {
       if (!isCurrentConversation()) return;
@@ -942,6 +962,82 @@ const ChatSidebar: React.FC<{
                         idx === messages.length - 1 &&
                         !isBusy &&
                         coBuildMode &&
+                        message.meta?.mode === 'pivot' && (
+                          <div
+                            data-testid="cobuild-pivot-card"
+                            className="mt-2.5 rounded-xl border border-amber-200 dark:border-amber-800/80 bg-amber-50/70 dark:bg-amber-950/30 p-2.5 space-y-2"
+                          >
+                            <p className="text-[11px] font-medium text-amber-900 dark:text-amber-200">
+                              Different topic detected{message.meta.pivotTopic ? ` (${message.meta.pivotTopic})` : ''} while{' '}
+                              <span className="font-semibold">
+                                {message.meta.currentCanvasName || 'your current canvas'}
+                              </span>{' '}
+                              ({message.meta.currentNodeCount ?? liveCanvas.nodes.length} components) is open.
+                            </p>
+                            <div className="flex flex-wrap gap-1.5">
+                              <button
+                                type="button"
+                                data-testid="cobuild-pivot-fresh-btn"
+                                onClick={() => {
+                                  const recentPair = messages.slice(Math.max(0, idx - 1), idx + 1);
+                                  setContextScopeOverride(null);
+                                  if (hasCanvas && !hasLoadedDesign) {
+                                    // Already on /design?id=new -> reset local unsaved canvas cleanly in place
+                                    setMessages(recentPair);
+                                    setAppliedPatchIds({});
+                                    window.dispatchEvent(new CustomEvent('nighutlabs:start-fresh-canvas'));
+                                  } else {
+                                    stashPendingChatHandoff(window.sessionStorage, {
+                                      ownerId: session?.user.id ?? null,
+                                      messages: recentPair.map((m) => ({
+                                        id: m.id,
+                                        role: m.role,
+                                        content: m.content,
+                                        timestamp: m.timestamp.toISOString(),
+                                        includeInContext: true,
+                                      })),
+                                      appliedPatchIds: {},
+                                      scaleConstraint,
+                                      cloudConstraint,
+                                      priorityConstraints,
+                                      coBuildMode,
+                                      forceFreshNewCanvas: true,
+                                    });
+                                    router.push('/design?id=new');
+                                  }
+                                }}
+                                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-teal-700 hover:bg-teal-800 text-white transition-colors"
+                              >
+                                <Plus size={12} aria-hidden="true" />
+                                <span>Start fresh canvas</span>
+                              </button>
+                              <button
+                                type="button"
+                                data-testid="cobuild-pivot-keep-btn"
+                                onClick={() => {
+                                  setContextScopeOverride('current_canvas');
+                                  const topic = message.meta?.pivotTopic;
+                                  void sendChatPrompt(
+                                    topic
+                                      ? `Keep the current canvas and adapt/extend it for ${topic}`
+                                      : 'Keep the current canvas and continue here',
+                                    { contextScopeOverride: 'current_canvas' },
+                                  );
+                                }}
+                                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium border border-gray-300 dark:border-neutral-600 bg-white dark:bg-neutral-800 text-gray-800 dark:text-gray-100 hover:bg-gray-50 dark:hover:bg-neutral-700 transition-colors"
+                              >
+                                <Layers size={12} aria-hidden="true" />
+                                <span>Keep current canvas</span>
+                              </button>
+                            </div>
+                          </div>
+                        )}
+                      {message.role === 'assistant' &&
+                        !patch &&
+                        idx === messages.length - 1 &&
+                        !isBusy &&
+                        coBuildMode &&
+                        message.meta?.mode !== 'pivot' &&
                         isDiscoveryClarificationReply(visibleContent, false) && (
                           <div className="mt-2.5 flex flex-wrap gap-1.5">
                             <button

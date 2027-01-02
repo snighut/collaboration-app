@@ -22,6 +22,7 @@ export async function askMistral(
     selectedNodeName?: string;
     liveCanvas?: LiveCanvasContext;
     coBuild?: boolean;
+    contextScopeOverride?: 'current_canvas' | 'fresh_canvas';
   },
 ) {
   // Use an env var that changes based on where the app is running
@@ -32,6 +33,7 @@ export async function askMistral(
   if (options?.selectedNodeName) body.selectedNodeName = options.selectedNodeName;
   if (options?.liveCanvas) body.liveCanvas = options.liveCanvas;
   if (options?.coBuild) body.coBuild = true;
+  if (options?.contextScopeOverride) body.contextScopeOverride = options.contextScopeOverride;
 
   const res = await fetch(`${LLM_SERVICE_URL}/api/v1/llm/stream`, {
     method: 'POST',

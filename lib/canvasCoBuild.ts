@@ -228,15 +228,63 @@ function validatePatchObject(raw: unknown): CanvasPatchProposal | null {
 }
 
 /**
- * Extracts and validates an optional ```canvas-patch JSON block from a Chat reply,
- * stripping raw JSON cleanly from the visible prose (including incomplete trailing fences while streaming).
+ * Removes raw internal RAG citation markers like [K:pci-vault-double-entry-ledger]
+ * from user-facing prose while keeping markdown structure and Reference footers intact.
+ */
+export function sanitizeChatDisplayText(text: string): string {
+  if (!text) return '';
+  return text
+    .replace(/\s*\[K:[a-z0-9][a-z0-9_-]*\]/gi, '')
+    .replace(/[ \t]+([.,;:!?])/g, '$1')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
+function extractBalancedJsonSlice(source: string, openBraceIndex: number): { jsonText: string; endIndex: number } | null {
+  if (source[openBraceIndex] !== '{') return null;
+  let depth = 0;
+  let inString = false;
+  let escaped = false;
+  for (let i = openBraceIndex; i < source.length; i += 1) {
+    const ch = source[i];
+    if (inString) {
+      if (escaped) {
+        escaped = false;
+      } else if (ch === '\\') {
+        escaped = true;
+      } else if (ch === '"') {
+        inString = false;
+      }
+      continue;
+    }
+    if (ch === '"') {
+      inString = true;
+    } else if (ch === '{') {
+      depth += 1;
+    } else if (ch === '}') {
+      depth -= 1;
+      if (depth === 0) {
+        return {
+          jsonText: source.slice(openBraceIndex, i + 1),
+          endIndex: i + 1,
+        };
+      }
+    }
+  }
+  return null;
+}
+
+/**
+ * Extracts and validates an optional ```canvas-patch JSON block (or bare unfenced
+ * `canvas-patch\n{...}` fallback) from a Chat reply, stripping raw JSON and internal
+ * [K:...] markers cleanly from the visible prose (including incomplete trailing blocks while streaming).
  */
 export function extractCanvasPatchFromReply(content: string): ParsedCoBuildReply {
   if (!content) {
     return { displayText: '', patch: null, hasPendingPatchFence: false };
   }
 
-  // Match completed ```canvas-patch ... ``` fence
+  // 1. Match completed fenced ```canvas-patch ... ``` block
   const closedRegex = /```canvas-patch\s*\n([\s\S]*?)```/i;
   const closedMatch = content.match(closedRegex);
   if (closedMatch) {
@@ -247,18 +295,42 @@ export function extractCanvasPatchFromReply(content: string): ParsedCoBuildReply
     } catch {
       patch = null;
     }
-    const displayText = content.replace(closedRegex, '').replace(/\n{3,}/g, '\n\n').trim();
+    const displayText = sanitizeChatDisplayText(content.replace(closedRegex, ''));
     return { displayText, patch, hasPendingPatchFence: false };
   }
 
-  // While streaming, hide an unclosed trailing ```canvas-patch block cleanly
+  // 2. While streaming, hide an unclosed trailing ```canvas-patch block cleanly
   const openIndex = content.search(/```canvas-patch\b/i);
   if (openIndex >= 0) {
-    const displayText = content.slice(0, openIndex).replace(/\n{3,}/g, '\n\n').trim();
+    const displayText = sanitizeChatDisplayText(content.slice(0, openIndex));
     return { displayText, patch: null, hasPendingPatchFence: true };
   }
 
-  return { displayText: content, patch: null, hasPendingPatchFence: false };
+  // 3. Fallback: recover bare/unfenced `canvas-patch\n{ ... }` blocks if the model omitted backticks
+  const bareHeaderMatch = /(?:^|\n)[ \t]*canvas-patch[ \t]*\r?\n[ \t]*\{/i.exec(content);
+  if (bareHeaderMatch && typeof bareHeaderMatch.index === 'number') {
+    const blockStart = bareHeaderMatch.index;
+    const openBraceIndex = content.indexOf('{', blockStart);
+    const slice = openBraceIndex >= 0 ? extractBalancedJsonSlice(content, openBraceIndex) : null;
+    if (slice) {
+      let patch: CanvasPatchProposal | null = null;
+      try {
+        const parsed = JSON.parse(slice.jsonText);
+        patch = validatePatchObject(parsed);
+      } catch {
+        patch = null;
+      }
+      const before = content.slice(0, blockStart);
+      const after = content.slice(slice.endIndex);
+      const displayText = sanitizeChatDisplayText(`${before}\n${after}`);
+      return { displayText, patch, hasPendingPatchFence: false };
+    }
+    // Incomplete trailing bare canvas-patch block while streaming -> hide cleanly
+    const displayText = sanitizeChatDisplayText(content.slice(0, blockStart));
+    return { displayText, patch: null, hasPendingPatchFence: true };
+  }
+
+  return { displayText: sanitizeChatDisplayText(content), patch: null, hasPendingPatchFence: false };
 }
 
 /**
@@ -521,7 +593,27 @@ export interface PendingChatHandoff {
   cloudConstraint: string | null;
   priorityConstraints: string[];
   coBuildMode: boolean;
+  forceFreshNewCanvas?: boolean;
   createdAt: number;
+}
+
+export function hasPendingFreshCanvasHandoff(
+  storage: StorageLike | null | undefined,
+  now = Date.now(),
+): boolean {
+  if (!storage) return false;
+  try {
+    const raw = storage.getItem(PENDING_CHAT_STORAGE_KEY);
+    if (!raw) return false;
+    const parsed = JSON.parse(raw) as Partial<PendingChatHandoff>;
+    return Boolean(
+      parsed?.forceFreshNewCanvas &&
+        typeof parsed.createdAt === 'number' &&
+        now - parsed.createdAt <= PENDING_HANDOFF_TTL_MS,
+    );
+  } catch {
+    return false;
+  }
 }
 
 type StorageLike = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
