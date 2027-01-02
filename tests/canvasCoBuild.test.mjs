@@ -125,3 +125,46 @@ test('extractCanvasPatchFromReply supports backtrack removeNodes and removeConne
   assert.deepEqual(parsed.patch.removeConnections, [{ from: 'PaymentService', to: 'RabbitMQBroker' }]);
   assert.equal(parsed.patch.addNodes[0].name, 'KafkaBus');
 });
+
+test('isUnderspecifiedDesignPrompt detects broad prompts and skips pre-flight when context exists', () => {
+  assert.equal(
+    coBuild.isUnderspecifiedDesignPrompt('Design Uber', {
+      hasHistory: false,
+      hasConstraints: false,
+      isRefining: false,
+    }),
+    true,
+  );
+  assert.equal(
+    coBuild.isUnderspecifiedDesignPrompt('Design Uber', {
+      hasHistory: true,
+      hasConstraints: false,
+      isRefining: false,
+    }),
+    false,
+  );
+  assert.equal(
+    coBuild.isUnderspecifiedDesignPrompt('Design Uber', {
+      hasHistory: false,
+      hasConstraints: true,
+      isRefining: false,
+    }),
+    false,
+  );
+  assert.equal(
+    coBuild.isUnderspecifiedDesignPrompt('Design a URL shortener for 100k RPS and <10ms p99 on AWS', {
+      hasHistory: false,
+      hasConstraints: false,
+      isRefining: false,
+    }),
+    false,
+  );
+});
+
+test('isDiscoveryClarificationReply identifies clarifying question turns without patches', () => {
+  const discoveryText =
+    'Great goal! Before placing Step 1:\n1. Target QPS? (default: 50k RPS)\n2. p99 latency SLA? (default: <50ms)\nReply "use defaults" to start.';
+  assert.equal(coBuild.isDiscoveryClarificationReply(discoveryText, false), true);
+  assert.equal(coBuild.isDiscoveryClarificationReply(discoveryText, true), false);
+  assert.equal(coBuild.isDiscoveryClarificationReply('Sure, here is a joke about cats.', false), false);
+});
