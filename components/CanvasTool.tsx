@@ -20,6 +20,7 @@ import {
   computeSmartNodePlacement,
   consumePendingCanvasPatch,
   hasPendingCanvasPatch,
+  hasPendingFreshCanvasHandoff,
   type CanvasPatchProposal,
   type LiveCanvasContext,
   type SelectedCanvasConnection,
@@ -595,7 +596,9 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, onAcce
     onTitleChange?.('');
     if (!designId || designId === 'new') {
       const pendingHandoff =
-        typeof window !== 'undefined' && hasPendingCanvasPatch(window.sessionStorage);
+        typeof window !== 'undefined' &&
+        (hasPendingCanvasPatch(window.sessionStorage) ||
+          hasPendingFreshCanvasHandoff(window.sessionStorage));
       const anonNewKey = getDesignCacheKey('new', null);
       let cached = pendingHandoff ? null : getDesignCache<CanvasState>(localCacheKey);
       if (!pendingHandoff && !cached && session?.user.id && anonNewKey !== localCacheKey) {
@@ -2051,13 +2054,33 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, onAcce
       if (!patchId) return;
       undoCoBuildPatchRef.current(patchId);
     };
+    const handleStartFreshCanvas = () => {
+      if (!designId || designId === 'new') {
+        clearDesignCache(localCacheKey);
+        coBuildUndoSnapshotsRef.current.clear();
+        dispatch({ type: 'RESET' });
+        setScale(1);
+        setActiveName(null);
+        setActiveGroupId(null);
+        setActiveConnectionIndex(null);
+        setInspectedNodeName(null);
+        setActiveFlowId(null);
+        setKilledNodeName(null);
+        setDataProvenance('new');
+        didAutoFitRef.current = null;
+        onTitleChange?.('');
+        toast.info('Started a fresh canvas for your new design.');
+      }
+    };
     window.addEventListener('nighutlabs:apply-canvas-patch', handleApply as EventListener);
     window.addEventListener('nighutlabs:undo-canvas-patch', handleUndo as EventListener);
+    window.addEventListener('nighutlabs:start-fresh-canvas', handleStartFreshCanvas);
     return () => {
       window.removeEventListener('nighutlabs:apply-canvas-patch', handleApply as EventListener);
       window.removeEventListener('nighutlabs:undo-canvas-patch', handleUndo as EventListener);
+      window.removeEventListener('nighutlabs:start-fresh-canvas', handleStartFreshCanvas);
     };
-  }, []);
+  }, [designId, localCacheKey, onTitleChange]);
 
   // Consume any co-build patch handed off from Home / My Designs once the canvas is ready
   useEffect(() => {

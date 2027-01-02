@@ -319,6 +319,59 @@ test('computePostPatchViewportAdjustment keeps camera fixed when added nodes are
   );
 });
 
+test('extractCanvasPatchFromReply parses unfenced bare canvas-patch JSON and strips [K:...] markers', () => {
+  const bareReply = [
+    'We apply the Isolated PCI Vault pattern [K:pci-vault-double-entry-ledger] for cardholder isolation.',
+    '',
+    'canvas-patch',
+    '{',
+    '  "summary": "Add URL Shortener core stack",',
+    '  "addNodes": [',
+    '    { "name": "alb", "displayName": "API Load Balancer", "type": "load-balancer" },',
+    '    { "name": "urlSvc", "displayName": "URL Shortener Service", "type": "microservice" }',
+    '  ],',
+    '  "addConnections": [',
+    '    { "from": "alb", "to": "urlSvc", "label": "HTTPS", "connectionType": "synchronous_call" }',
+    '  ]',
+    '}',
+  ].join('\n');
+
+  const parsed = coBuild.extractCanvasPatchFromReply(bareReply);
+  assert.equal(parsed.hasPendingPatchFence, false);
+  assert.ok(parsed.patch, 'Expected bare canvas-patch JSON to parse cleanly');
+  assert.equal(parsed.patch.addNodes.length, 2);
+  assert.equal(parsed.patch.addConnections.length, 1);
+  assert.ok(!parsed.displayText.includes('canvas-patch'), 'Raw bare canvas-patch should be stripped');
+  assert.ok(!parsed.displayText.includes('"addNodes"'), 'Raw JSON should be stripped');
+  assert.ok(!parsed.displayText.includes('[K:pci-vault'), 'Raw [K:...] citation token should be stripped');
+
+  // Streaming incomplete bare canvas-patch hides raw partial JSON
+  const streamingBare = 'Adding load balancer.\n\ncanvas-patch\n{\n  "summary": "Add ALB"';
+  const partial = coBuild.extractCanvasPatchFromReply(streamingBare);
+  assert.equal(partial.hasPendingPatchFence, true);
+  assert.equal(partial.patch, null);
+  assert.equal(partial.displayText, 'Adding load balancer.');
+
+  // Fresh canvas handoff flag check
+  const storage = createMemoryStorage();
+  coBuild.stashPendingChatHandoff(
+    storage,
+    {
+      ownerId: 'u1',
+      messages: [],
+      appliedPatchIds: {},
+      scaleConstraint: null,
+      cloudConstraint: null,
+      priorityConstraints: [],
+      coBuildMode: true,
+      forceFreshNewCanvas: true,
+    },
+    10_000,
+  );
+  assert.equal(coBuild.hasPendingFreshCanvasHandoff(storage, 11_000), true);
+  assert.equal(coBuild.hasPendingFreshCanvasHandoff(storage, 200_000), false);
+});
+
 test('extractCanvasPatchFromReply supports multi-node finish patches up to 10 nodes and 20 edges without truncation', () => {
   const nodes = Array.from({ length: 8 }, (_, i) => ({
     name: `Service${i + 1}`,
