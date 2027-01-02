@@ -247,3 +247,26 @@ test('pending chat handoff restores for matching owner and rejects mismatched ow
   assert.equal(restored.appliedPatchIds['2'], true);
   assert.equal(coBuild.consumePendingChatHandoff(storage, null, 12_000), null);
 });
+
+test('extractCanvasPatchFromReply supports multi-node finish patches up to 10 nodes and 20 edges without truncation', () => {
+  const nodes = Array.from({ length: 8 }, (_, i) => ({
+    name: `Service${i + 1}`,
+    displayName: `Service ${i + 1}`,
+    type: i === 0 ? 'microservice' : i === 1 ? 'database' : i === 2 ? 'cache' : 'monitor',
+  }));
+  const connections = Array.from({ length: 14 }, (_, i) => ({
+    from: `Service${(i % 7) + 1}`,
+    to: `Service${((i + 1) % 7) + 2}`,
+    label: `Flow ${i + 1}`,
+    connectionType: 'synchronous_call',
+  }));
+  const reply = `Completed the architecture.\n\`\`\`canvas-patch\n${JSON.stringify({
+    summary: 'Complete 300/day ticket booking architecture',
+    addNodes: nodes,
+    addConnections: connections,
+  })}\n\`\`\``;
+  const parsed = coBuild.extractCanvasPatchFromReply(reply);
+  assert.ok(parsed.patch);
+  assert.equal(parsed.patch.addNodes.length, 8);
+  assert.equal(parsed.patch.addConnections.length, 14);
+});

@@ -1604,6 +1604,9 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, onAcce
     dispatch({ type: 'UPDATE_STAGE', payload: { x: nextX, y: nextY } });
   }, [canvasState.objects, canvasState.designGroups, stageDimensions.width, stageDimensions.height, getDesktopLeftInset]);
 
+  const fitToViewportRef = useRef(fitToViewport);
+  fitToViewportRef.current = fitToViewport;
+
   const didAutoFitRef = useRef<string | null>(null);
   useEffect(() => {
     if (
@@ -1810,8 +1813,8 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, onAcce
         : `Updated existing node details: ${patch.summary}`,
     );
     setTimeout(() => {
-      fitToViewport();
-    }, 60);
+      fitToViewportRef.current();
+    }, 80);
   };
 
   const undoCoBuildPatchRef = useRef<(patchId: string) => void>(() => {});
@@ -1836,8 +1839,8 @@ const CanvasTool: React.FC<CanvasToolProps> = ({ designId, onTitleChange, onAcce
     });
     toast.info('Reverted canvas step');
     setTimeout(() => {
-      fitToViewport();
-    }, 60);
+      fitToViewportRef.current();
+    }, 80);
   };
 
   useEffect(() => {
