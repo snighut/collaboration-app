@@ -973,26 +973,53 @@ const ChatSidebar: React.FC<{
                               );
                             })()}
                           </div>
-                          {patch.addNodes.some((n) => n.costNote || n.latencyNote) && (
-                            <div className="text-[10px] text-gray-600 dark:text-gray-300 space-y-0.5 border-t border-gray-100 dark:border-neutral-700/70 pt-1.5">
-                              {patch.addNodes.map((n) =>
-                                n.costNote || n.latencyNote ? (
-                                  <div key={`meta-${n.name}`} className="leading-snug">
-                                    {n.costNote && (
-                                      <div>
-                                        <span className="font-semibold text-amber-700 dark:text-amber-300">Cost:</span> {n.costNote}
+                          {patch.addNodes.some((n) => n.costNote || n.latencyNote) &&
+                            (patch.addNodes.length > 2 ? (
+                              <details className="text-[10px] text-gray-600 dark:text-gray-300 border-t border-gray-100 dark:border-neutral-700/70 pt-1.5">
+                                <summary className="cursor-pointer font-medium text-gray-700 dark:text-gray-300 hover:text-gray-900 dark:hover:text-gray-100">
+                                  Cost &amp; latency notes ({patch.addNodes.filter((n) => n.costNote || n.latencyNote).length} components)
+                                </summary>
+                                <div className="mt-1 space-y-1">
+                                  {patch.addNodes.map((n) =>
+                                    n.costNote || n.latencyNote ? (
+                                      <div key={`meta-${n.name}`} className="leading-snug">
+                                        <span className="font-semibold text-gray-800 dark:text-gray-100">{n.displayName}:</span>{' '}
+                                        {n.costNote && (
+                                          <span>
+                                            <span className="font-semibold text-amber-700 dark:text-amber-300">Cost:</span> {n.costNote}
+                                          </span>
+                                        )}
+                                        {n.costNote && n.latencyNote ? ' · ' : ''}
+                                        {n.latencyNote && (
+                                          <span>
+                                            <span className="font-semibold text-teal-700 dark:text-teal-300">Latency:</span> {n.latencyNote}
+                                          </span>
+                                        )}
                                       </div>
-                                    )}
-                                    {n.latencyNote && (
-                                      <div>
-                                        <span className="font-semibold text-teal-700 dark:text-teal-300">Latency:</span> {n.latencyNote}
-                                      </div>
-                                    )}
-                                  </div>
-                                ) : null,
-                              )}
-                            </div>
-                          )}
+                                    ) : null,
+                                  )}
+                                </div>
+                              </details>
+                            ) : (
+                              <div className="text-[10px] text-gray-600 dark:text-gray-300 space-y-0.5 border-t border-gray-100 dark:border-neutral-700/70 pt-1.5">
+                                {patch.addNodes.map((n) =>
+                                  n.costNote || n.latencyNote ? (
+                                    <div key={`meta-${n.name}`} className="leading-snug">
+                                      {n.costNote && (
+                                        <div>
+                                          <span className="font-semibold text-amber-700 dark:text-amber-300">Cost:</span> {n.costNote}
+                                        </div>
+                                      )}
+                                      {n.latencyNote && (
+                                        <div>
+                                          <span className="font-semibold text-teal-700 dark:text-teal-300">Latency:</span> {n.latencyNote}
+                                        </div>
+                                      )}
+                                    </div>
+                                  ) : null,
+                                )}
+                              </div>
+                            ))}
                           {isPatchApplied ? (
                             <div className="flex items-center gap-1.5">
                               <div className="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-emerald-700/20 border border-emerald-600/60 text-emerald-700 dark:text-emerald-300">
@@ -1017,6 +1044,22 @@ const ChatSidebar: React.FC<{
                             >
                               {hasCanvas ? <Plus size={13} /> : <ExternalLink size={13} />}
                               <span>{hasCanvas ? 'Apply to Canvas' : 'Open Canvas & Apply'}</span>
+                            </button>
+                          )}
+                          {patch.addNodes.length >= 3 && isSignedIn && !isBusy && (
+                            <button
+                              type="button"
+                              data-testid="cobuild-upgrade-blueprint-btn"
+                              onClick={() =>
+                                void handleGenerateDesign(
+                                  true,
+                                  'Generate the complete production system design blueprint with groups, critical flows, and ADRs incorporating all requirements and components discussed in our conversation.',
+                                )
+                              }
+                              className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg text-[11px] font-medium border border-teal-300 dark:border-teal-800 text-teal-800 dark:text-teal-200 bg-teal-50/70 dark:bg-teal-950/40 hover:bg-teal-100 dark:hover:bg-teal-900/50 transition-colors"
+                            >
+                              <Sparkles size={12} aria-hidden="true" />
+                              <span>Generate Full Blueprint (Groups, Flows &amp; ADRs)</span>
                             </button>
                           )}
                         </div>

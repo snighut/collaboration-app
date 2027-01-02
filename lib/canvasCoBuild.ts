@@ -118,7 +118,7 @@ function validatePatchObject(raw: unknown): CanvasPatchProposal | null {
   const addNodes: CanvasPatchNode[] = [];
   const seenNames = new Set<string>();
 
-  for (let i = 0; i < Math.min(rawNodes.length, 6); i++) {
+  for (let i = 0; i < Math.min(rawNodes.length, 10); i++) {
     const item = rawNodes[i];
     if (!item || typeof item !== 'object') continue;
     const rec = item as Record<string, unknown>;
@@ -140,7 +140,7 @@ function validatePatchObject(raw: unknown): CanvasPatchProposal | null {
 
   const rawConns = Array.isArray(obj.addConnections) ? obj.addConnections : [];
   const addConnections: CanvasPatchConnection[] = [];
-  for (let i = 0; i < Math.min(rawConns.length, 12); i++) {
+  for (let i = 0; i < Math.min(rawConns.length, 20); i++) {
     const item = rawConns[i];
     if (!item || typeof item !== 'object') continue;
     const rec = item as Record<string, unknown>;
@@ -296,7 +296,7 @@ export function computeSmartNodePlacement(
     anchorY = Math.round(rightmost.y);
   }
 
-  const yOffsets = [0, 140, -140, 280, -280, 420, -420];
+  const yOffsets = [0, 140, -140, 280, -280, 420, -420, 560];
   for (const dy of yOffsets) {
     const candidateY = Math.max(60, anchorY + dy);
     if (!overlapsAny(anchorX, candidateY)) {
