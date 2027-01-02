@@ -30,8 +30,7 @@ jobs:
       (
         github.event_name == 'pull_request' &&
         !contains(github.event.pull_request.labels.*.name, 'skip-tests') &&
-        !contains(github.event.pull_request.title, '[skip-tests]') &&
-        !contains(github.event.pull_request.body, '[skip-tests]')
+        !contains(github.event.pull_request.title, '[skip-tests]')
       )
     steps:
       - name: Checkout code
